@@ -634,8 +634,11 @@ poll 15s ─► metrics + poll_stats (48 h)
   titolo, sintesi, trend e massimo 6 azioni. All'LLM non arrivano log grezzi, segreti o IP.
 - **Cadenza**: una volta al giorno a `MON_AI_HOUR` (restart-safe) + pulsante **↻ analizza** (admin).
   Il riepilogo compare anche in testa al report email.
+- **Export**: pulsanti **⬇ PDF** / **⬇ MD** sul pannello (ultimo report) e nel drawer (report
+  selezionato dallo storico). Il PDF è generato in puro Python (nessuna dipendenza): sintesi, azioni,
+  KPI di flotta, stato per server, analisi degli agenti e trend giornaliero.
 - **API** (autenticate): `GET /api/ai/overview`, `GET /api/ai/reports`, `GET /api/ai/report?id=N`,
-  `POST /api/ai/analyze` (admin).
+  `GET /api/ai/export?fmt=pdf|md[&id=N]`, `POST /api/ai/analyze` (admin).
 - La sonda resta **read-only**: legge `/proc`, `systemctl --failed`, `journalctl` (ultima ora) e i log apt.
 
 ## Report & Avvisi (email)

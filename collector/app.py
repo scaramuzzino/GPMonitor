@@ -34,6 +34,7 @@ from urllib.parse import urlparse, parse_qs
 # Security Activity Index engine (funzioni pure, testabili senza DB/SSH)
 import fleet_agents
 import fleet_kpi
+import fleet_report
 from sai_engine import (
     SAI_WEIGHTS, SECURITY_THRESHOLDS, SAI_HYSTERESIS, SENSITIVE_PORTS,
     safe_rate as _safe_rate, baseline_values as _baseline_values,
@@ -2096,6 +2097,22 @@ class Handler(BaseHTTPRequestHandler):
                 rid = 0
             r = ai_report(rid) if rid else None
             return self._json(200 if r else 404, r or {"error": "report non trovato"})
+        if u.path == "/api/ai/export":
+            q = parse_qs(u.query)
+            fmt = (q.get("fmt") or ["md"])[0]
+            try:
+                rid = int((q.get("id") or ["0"])[0])
+            except ValueError:
+                rid = 0
+            r = ai_report(rid or None)
+            if not r or fmt not in ("md", "pdf"):
+                return self._json(404, {"error": "report non trovato"})
+            fleet_report.TZ = LOCAL_TZ
+            body = fleet_report.to_pdf(r) if fmt == "pdf" else fleet_report.to_markdown(r)
+            ctype = "application/pdf" if fmt == "pdf" else "text/markdown; charset=utf-8"
+            return self._send(200, body, ctype, {
+                "Content-Disposition": 'attachment; filename="%s"' % fleet_report.filename(r, fmt),
+                "Cache-Control": "no-store"})
         if u.path == "/api/me":
             return self._json(200, dict(user, version=VERSION, build=BUILD_DATE, author=AUTHOR))
         if u.path == "/api/users":

@@ -10,6 +10,7 @@ COLLECTOR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, COLLECTOR)
 import fleet_agents as fa  # noqa: E402
 import fleet_kpi as fk  # noqa: E402
+import fleet_report as fr  # noqa: E402
 
 NOW = 1_800_000_000
 
@@ -57,9 +58,11 @@ class TestRollup(unittest.TestCase):
     def test_container_degradation_ignores_stopped_by_design(self):
         rows = [sample(i, cont_running=3, cont_total=8) for i in range(4)]
         self.assertEqual(fk.rollup_day(rows)["cont_degraded_pct"], 0.0)
-        rows[1]["cont_running"] = 2
+        rows[1]["cont_running"] = 2   # un container attivo e' caduto
         self.assertEqual(fk.rollup_day(rows)["cont_degraded_pct"], 25.0)
-        rows[1]["cont_running"] = 4   # container-job breve: non e' degrado
+        rows[1].update(cont_running=4, cont_total=9)   # container-job breve
+        self.assertEqual(fk.rollup_day(rows)["cont_degraded_pct"], 0.0)
+        rows[1].update(cont_running=0, cont_total=5)   # stack rimosso (docker rm)
         self.assertEqual(fk.rollup_day(rows)["cont_degraded_pct"], 0.0)
 
     def test_events_high(self):
@@ -184,6 +187,34 @@ class TestAgents(unittest.TestCase):
     def test_make_chat_requires_config(self):
         self.assertIsNone(fa.make_chat("", "m"))
         self.assertIsNone(fa.make_chat("http://x/v1", ""))
+
+
+class TestReport(unittest.TestCase):
+    def rep(self):
+        k = TestAgents().kpis()
+        return {"id": 7, "ts": NOW, "day": "2027-01-15", "status": "regole", "model": "",
+                "result": fa.run_agents(k, chat=None), "kpis": k}
+
+    def test_markdown(self):
+        md = fr.to_markdown(self.rep())
+        self.assertIn("# GPMonitor — Analisi della flotta", md)
+        self.assertIn("| b (offline) |", md)
+        for _, name in fr.AGENTS:
+            self.assertIn(name, md)
+
+    def test_pdf_structure(self):
+        pdf = fr.to_pdf(self.rep())
+        self.assertTrue(pdf.startswith(b"%PDF-1.4"))
+        self.assertTrue(pdf.rstrip().endswith(b"%%EOF"))
+        xref = int(pdf.rsplit(b"startxref", 1)[1].split()[0])
+        self.assertTrue(pdf[xref:].startswith(b"xref"))
+
+    def test_pdf_text_encoding(self):
+        self.assertEqual(fr._enc("Capacità — ok → ✦"), "Capacità — ok -> *")
+        self.assertEqual(fr._enc("ő"), "o")
+
+    def test_filename(self):
+        self.assertEqual(fr.filename({"id": 3, "day": "2027-01-02"}, "pdf"), "gpmonitor-analisi-2027-01-02-3.pdf")
 
 
 if __name__ == "__main__":

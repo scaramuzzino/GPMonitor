@@ -89,11 +89,12 @@ def rollup_day(rows, polls=None, disk_rows=None, events=None, interval=15):
     if dmax is None:
         dmax = _max([r.get("disk_pct") for r in rows])
         dmount = "/" if dmax is not None else None
-    # degrado = meno container in esecuzione del valore abituale del giorno (moda): ignora sia
-    # gli stack fermi per scelta sia i container-job di breve durata che alzano il picco
-    running = [r.get("cont_running") for r in rows if r.get("cont_running") is not None]
-    usual = max(set(running), key=running.count) if running else 0
-    cont_down = [1 if v < usual else 0 for v in running]
+    # degrado = piu' container fermi (creati ma non in esecuzione) del valore abituale del giorno
+    # (moda): ignora gli stack fermi per scelta, i container-job brevi e i container rimossi
+    stopped = [max(0, (r.get("cont_total") or 0) - (r.get("cont_running") or 0))
+               for r in rows if r.get("cont_total") is not None]
+    usual = max(set(stopped), key=stopped.count) if stopped else 0
+    cont_down = [1 if v > usual else 0 for v in stopped]
     sev = list(events or [])
     return {
         "samples": len(rows),
@@ -325,7 +326,8 @@ def fleet_kpis(hosts, series=None):
             "availability": _r(ok / (ok + fail) * 100.0, 3) if (ok + fail) else None,
             "mem_avg": _r(_avg([r.get("mem_avg_pct") for r in rows])),
             "sai_avg": _r(_avg([r.get("sai_avg") for r in rows])),
-            "upgradable": sum(r.get("upgradable_last") or 0 for r in rows),
+            "upgradable": (sum(r.get("upgradable_last") or 0 for r in rows)
+                           if any(r.get("upgradable_last") is not None for r in rows) else None),
             "reboots": sum(r.get("reboots") or 0 for r in rows),
         })
     return {

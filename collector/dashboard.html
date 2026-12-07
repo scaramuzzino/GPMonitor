@@ -977,6 +977,8 @@
         <span class="s" id="aiSub"></span>
         <span style="margin-left:auto"></span>
         <button type="button" class="aibtn" id="aiHistBtn" title="Dettaglio per server, trend e storico dei report">dettagli</button>
+        <a class="aibtn" id="aiPdfBtn" href="/api/ai/export?fmt=pdf" title="Scarica l'ultimo report in PDF" style="text-decoration:none">⬇ PDF</a>
+        <a class="aibtn" id="aiMdBtn" href="/api/ai/export?fmt=md" title="Scarica l'ultimo report in Markdown" style="text-decoration:none">⬇ MD</a>
         <button type="button" class="aibtn" id="aiRunBtn" style="display:none" title="Esegui ora l'analisi completa (agenti AI)">↻ analizza</button>
       </div>
       <div class="aikpis" id="aiKpis"></div>
@@ -3809,6 +3811,7 @@ function renderAiDrawer(){
     <div style="font-size:10.5px;color:var(--mut);margin-top:6px">Salute = 35% stabilità + 25% aggiornamenti + 20% sicurezza + 20% capacità. I KPI li calcola il collector; gli agenti li commentano.</div>`;
   if(rep){
     const res=rep.result||{}, co=res.coordinator||{}, agents=res.agents||{};
+    h+=`<div style="display:flex;gap:6px;justify-content:flex-end;margin-top:10px"><a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=pdf&id=${rep.id}">⬇ PDF report #${rep.id}</a><a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=md&id=${rep.id}">⬇ MD</a></div>`;
     h+=`<h4 id="ai-actions">Sintesi del coordinatore · ${aiTs(rep.ts)}</h4><div class="ag ${aiSt(co.stato)}" style="border-left:3px solid var(--kc)"><b>${escapeHtml(co.titolo||"")}</b><p style="font-size:12.5px;line-height:1.5;margin:6px 0">${escapeHtml(co.sintesi||"")}</p>
       <div class="aiacts">${(co.azioni||[]).map(a=>`<div class="aiact"><span class="prio ${escapeHtml(a.priorita)}">${escapeHtml(a.priorita)}</span><span class="h">${escapeHtml(a.host)}</span><span>${escapeHtml(a.azione)}</span></div>`).join("")||'<span style="color:var(--mut);font-size:12px">nessuna azione</span>'}</div></div>`;
     h+=`<h4>Agenti</h4>`+(AI.ai.agents||[]).map(a=>{ const r=agents[a.id]||{};

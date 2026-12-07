@@ -12,7 +12,7 @@ RUN apt-get update \
 
 WORKDIR /app
 # monitor-probe.py serve al collector per l'auto-install (endpoint /api/enroll)
-COPY app.py sai_engine.py fleet_kpi.py fleet_agents.py dashboard.html login.html monitor-probe.py monitor-probe-macos.py monitor-probe-windows.ps1 /app/
+COPY app.py sai_engine.py fleet_kpi.py fleet_agents.py fleet_report.py dashboard.html login.html monitor-probe.py monitor-probe-macos.py monitor-probe-windows.ps1 /app/
 
 # nessuna dipendenza pip: tutto stdlib
 EXPOSE 8888
