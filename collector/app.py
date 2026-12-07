@@ -1682,7 +1682,7 @@ def annotate_backport(result, host=None):
             continue
         pkg, _kind = _pkg_for_product(p.get("product") or p.get("service"))
         bp = _backport_status(host, pkg) if aware else None
-        patched = aware and (bp != "update_available")
+        patched = aware and bp == "patched"
         for v in vulns:
             v["patched"] = patched
     return result
