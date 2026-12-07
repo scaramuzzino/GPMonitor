@@ -37,8 +37,11 @@ barra KPI di sicurezza, tabella SAI per server con drill-down e feed Security Ch
   comando forzato (read-only). Un OS = una sonda-script (`monitor-probe.py` per Linux,
   `monitor-probe-macos.py` per macOS, `monitor-probe-windows.ps1` per Windows), scelta in base al
   sistema. Tutte emettono lo **stesso schema JSON**. Mai un agente compilato.
-- **On-premise / stdlib**: nessuna dipendenza esterna, nessun traffico verso il cloud
-  (unica eccezione opzionale e disattivabile: la correlazione CVE via `vulners`, vedi sotto).
+- **On-premise / stdlib**: l'app è **solo Python stdlib** (nessun `pip`, nessun CDN). Le funzioni
+  avanzate usano **binari di sistema** nell'immagine (`nmap`, `git`, `cloc`, `universal-ctags`,
+  `trivy`), non pacchetti pip. Nessun traffico verso il cloud, con **due eccezioni opzionali e
+  circoscritte**: la correlazione CVE via `vulners` (nmap) e l'aggiornamento del DB CVE di **Trivy**
+  per la SBOM/NIS2 — entrambe raggiungono internet solo quando quelle funzioni vengono usate.
 - **Dashboard web** (SVG vanilla): card per host (RAM/disco, **throughput di rete realtime** RX/TX
   con colori distinti e **indicatore di trend**), Security Activity Dashboard con SAI e timeline,
   Sankey dei flussi di rete, dashboard Docker per server in stile Grafana, KPI di sicurezza RAG,
@@ -51,13 +54,74 @@ barra KPI di sicurezza, tabella SAI per server con drill-down e feed Security Ch
   collector-side, sonda invariata.
 - **Sicurezza**: web in ascolto solo su rete fidata, autenticazione (primo utente = admin),
   cookie di sessione firmati HMAC, gestione utenti.
+- **Analisi AI della flotta**: pannello affiancato a Sicurezza/Flussi con KPI giornalieri calcolati
+  dal collector (disponibilità, interruzioni/MTBF, riavvii, aggiornamenti e riavvii pendenti, salute
+  degli aggiornamenti automatici, CVE con exploit, disco e giorni al 90%, resa RAM/CPU) e quattro
+  agenti (stabilità, aggiornamenti & automatismi, sicurezza, capacità & resa) più un coordinatore
+  che scrive sintesi e azioni prioritarie. LLM opzionale (qualsiasi endpoint OpenAI-compatibile);
+  senza LLM gli agenti usano regole deterministiche.
 - **Report & Avvisi via email**: report giornaliero HTML (tabelle, badge RAG, grafici a barre) e
   watchdog che avvisa su problemi gravi. Destinatario configurabile dalla dashboard.
 - **Auto-ban** degli scanner aggressivi (fail2ban) con whitelist blindata.
 - **Backup del database**: script di backup **online** SQLite (coerente anche sotto scrittura) con
   rotazione — `collector/tools/db-backup.py`, adatto a un cron giornaliero.
+- **Backup & Snapshot dei server** (admin): pulsante **💾 Backup / Snapshot** con drawer in due
+  passi (scelta backup-dati / snapshot-completo + selezione server, poi doppia conferma). Motore
+  **restic + rclone** (repo cifrato per host, deduplicato, incrementale) verso **Dropbox** o un
+  **server con disco capiente**; ogni host fa il backup di sé. Vedi *Backup & Snapshot dei server*.
+- **Rilevamento prodotti + drawer di gestione**: se un host "espone" **Docker**, **GitLab**, **Mail**
+  (Mailu) o **Kubernetes**, sulla card compare l'**icona-pulsante** del prodotto (solo icona, per non
+  occupare spazio) che apre un drawer di gestione dedicato. Kubernetes per ora è solo simbolico.
+- **Azioni di controllo** (admin, whitelist a comando forzato — nessuna shell, nessun delete/move):
+  riavvia/ferma/avvia **container Docker**, riavvia **servizi GitLab**, riavvia componenti **Mail** /
+  svuota la coda, avvia **backup**/**snapshot** dei server. Ogni azione è confermata, eseguita via
+  chiave SSH dedicata e **tracciata in audit**.
+- **Intelligence progetti GitLab**: per ogni progetto un drawer con **metriche di codice**
+  (righe/linguaggi via `cloc`, funzioni/classi/moduli via `ctags`), **README** renderizzato in sola
+  lettura e **SBOM/NIS2** — SBOM CycloneDX + vulnerabilità/licenze via **Trivy** (DB CVE aggiornato via
+  internet), con verdetto di conformità NIS2 ed export del documento SBOM.
+- **Scheduler giornaliero**: metriche codice e SBOM/CVE di ogni progetto si **rigenerano
+  automaticamente** (cadenza configurabile, default 24h), oltre al pulsante di generazione manuale.
+- **Drawer Mail (Mailu)**: utenti e metriche per utente, flusso 24h (inviate/differite/rimbalzate),
+  sospetti spam, stato dei componenti e controlli.
+- **Descrizione server modificabile** dalla Config, mostrata sulle card.
 - **Installazione da git**: `git clone` + `./install.sh` (o `docker compose up -d --build`) —
   semplice e diretto, come qualsiasi progetto Docker.
+
+---
+
+## Rilevamento prodotti & gestione (drawer)
+
+GPMonitor rileva **agentless** (dalla stessa sonda read-only) i sistemi che un host espone e mostra
+sulla card la relativa **icona-pulsante**. Un clic apre un drawer centrale con osservabilità e — per
+gli utenti admin — azioni di controllo sicure.
+
+| Prodotto | Rilevato da | Drawer | Azioni di controllo (admin) |
+|---|---|---|---|
+| 🐳 **Docker** | `docker ps` nella sonda | dashboard container in stile Grafana (CPU/MEM/rete, storico, heatmap, tabella container) | **Riavvia / Ferma / Avvia** container |
+| 🦊 **GitLab** | endpoint/health rilevati | Panoramica · **Progetti** · Utenti; per progetto: metriche · README · SBOM/NIS2 | **Riavvia servizi** (puma, sidekiq, nginx, gitaly, …) |
+| ✉️ **Mail (Mailu)** | container Mailu rilevati | utenti + metriche, flusso 24h, sospetti spam, componenti | **Riavvia** componente · **svuota coda** |
+| ☸️ **Kubernetes** | presenza rilevata | solo icona simbolica (per ora) | — |
+
+Le azioni **non** passano da una shell: una chiave SSH dedicata a **comando forzato** accetta solo una
+**whitelist** rigida (nessun `rm`/`mv`, nessun argomento libero), ogni chiamata richiede ruolo **admin**,
+viene **confermata** lato UI e **registrata** nell'audit delle azioni.
+
+### Intelligence progetti GitLab
+
+Nel drawer GitLab → **Progetti**, ogni progetto apre un dettaglio a tab:
+
+- **Metriche** — clone shallow read-only, righe di codice per linguaggio (`cloc`) e
+  funzioni/classi/moduli (`ctags`).
+- **README** — recuperato e renderizzato in HTML (via l'API markdown di GitLab), in sola lettura.
+- **SBOM / NIS2** — **Trivy** genera la **SBOM CycloneDX** e analizza **vulnerabilità** e **licenze**:
+  componenti, CVE per severità (critiche/alte/medie/basse), licenze a rischio (copyleft/ignote) e un
+  **verdetto di conformità NIS2** (Conforme / Attenzione / Azione richiesta) con note che citano gli
+  obblighi (art. 21 — gestione vulnerabilità e supply-chain). Il **DB CVE si aggiorna via internet** ad
+  ogni scansione e il documento SBOM è **esportabile**.
+
+Metriche e SBOM si **rigenerano da sole ogni giorno** (`MON_METRICS_INTERVAL_H`, default 24h), restano
+in cache e sono comunque **rigenerabili a mano** dal pulsante nel drawer.
 
 ---
 
@@ -73,6 +137,7 @@ barra KPI di sicurezza, tabella SAI per server con drill-down e feed Security Ch
    │   • SQLite WAL (retention configurabile, default 48h)  │
    │     + security_events, security_peers, security_ports  │
    │   • nmap (dal container) verso i target                │
+   │   • Analisi AI: rollup giornaliero -> KPI -> agenti LLM │
    │   • web http://<MON_BIND>:8888  (solo su rete fidata)   │
    └───────────┬───────────────┬───────────────┬────────────┘
         ssh    │        ssh     │        ssh     │
@@ -142,6 +207,9 @@ Storage SQLite (`data/metrics.db`):
 | `security_events` | Eventi security deduplicati (timeline Security Changes). |
 | `security_peers` | Peer di rete osservati per host (first_seen, last_seen, max_connections). |
 | `security_ports` | Porte in ascolto osservate per host (first_seen, last_seen). |
+| `project_metrics` | Metriche di codice per progetto GitLab (righe/linguaggi/funzioni), in cache. |
+| `project_sbom` | SBOM/CVE per progetto GitLab (componenti, vulnerabilità, licenze, verdetto NIS2, documento CycloneDX), in cache. |
+| `actions` | Audit delle azioni di controllo (chi, host, azione, esito, output). |
 
 ---
 
@@ -351,7 +419,17 @@ La config sta in `collector/.env` (copia da `.env.example`); la compose la legge
 | `MON_NMAP_INTERVAL_HOURS` | Ogni quante ore rifare in automatico la scansione di ciascun host (default 6). Modificabile **a caldo** da Config (persistito in `kv`), range 1–168. |
 | `MON_NMAP_ERROR_RETRY_S` | Dopo quanti secondi ritentare uno scan **fallito**, senza aspettare l'intervallo pieno (default 900). Modificabile da Config. |
 | `MON_REPORT_EMAIL` | Destinatario di report/avvisi (modificabile anche da Config). |
-| `MON_SSH_KEY`, `MON_DATA_DIR` | Percorsi chiave privata e dati nel container. |
+| `MON_GITLAB_URL` | Host del GitLab da cui clonare i progetti per metriche/README/SBOM (vuoto = integrazione GitLab disattivata, es. `gitlab.example.com`). Il token va in `ssh/gitlab_token`. |
+| `MON_METRICS_INTERVAL_H` | Cadenza di rigenerazione automatica di metriche codice + SBOM/CVE per progetto (default 24h). |
+| `MON_TZ` | Fuso orario dei giorni KPI e dell'ora dell'analisi (default `UTC`, es. `Europe/Rome`). |
+| `MON_AI` | `0` disattiva gli agenti LLM (i KPI restano). Default `1`. |
+| `MON_AI_HOUR` | Ora locale (`MON_TZ`) dell'analisi giornaliera (default 6). |
+| `MON_AI_LLM_URL` | Base URL OpenAI-compatibile, es. `https://llm.example.org/v1` (vuoto = solo regole). |
+| `MON_AI_LLM_MODEL` | Nome del modello esposto dall'endpoint. |
+| `MON_AI_LLM_KEY` | Chiave API opzionale (inviata come `Authorization: Bearer` e `X-API-Key`). |
+| `MON_AI_LLM_VERIFY_SSL` | `0` accetta certificati self-signed (default `1`). |
+| `MON_FLEET_RETENTION_DAYS` | Giorni di storico dei riepiloghi giornalieri e dei report (default 400). |
+| `MON_SSH_KEY`, `MON_ACTION_KEY`, `MON_DATA_DIR` | Percorsi chiave privata sonda, chiave del canale di controllo (whitelist) e dati nel container. |
 
 La lista host e le impostazioni sono modificabili **a caldo** dalla dashboard (⚙ Config), senza
 riavviare.
@@ -362,7 +440,8 @@ riavviare.
 
 - **Esposizione minima**: esponi la web solo su rete fidata (loopback/VPN); i target sono raggiunti via SSH.
 - **Sonda read-only a comando forzato**: la chiave di monitoraggio non dà shell, esegue solo la sonda.
-- **Nessuna dipendenza esterna** (stdlib), nessun dato verso il cloud (salvo `vulners` se attivato).
+- **Nessuna dipendenza pip** (stdlib), nessun dato verso il cloud — salvo `vulners` (nmap) e il DB CVE di Trivy (SBOM/NIS2), usati solo su richiesta.
+- **Canale di controllo blindato**: le azioni (Docker/GitLab/Mail) passano da una chiave SSH a **comando forzato** con **whitelist** (nessuna shell, nessun `rm`/`mv`, nessun argomento libero), richiedono ruolo **admin** e sono **tracciate in audit**.
 - **Auth**: primo utente = admin; password pbkdf2-hmac-sha256; cookie di sessione firmati HMAC (TTL 7g).
 - **Segreti** (chiave privata di monitoraggio, `data/`) esclusi dal versionamento via `.gitignore`.
 
@@ -524,6 +603,41 @@ automaticamente vulnerabili):
 
 ---
 
+## Analisi AI della flotta
+
+Pannello **✦ Analisi AI flotta**, affiancato a Sicurezza/Flussi di rete (stessa altezza, niente scroll).
+I numeri li calcola **sempre il collector** (`fleet_kpi.py`, funzioni pure e testate); gli agenti
+(`fleet_agents.py`) li interpretano e propongono le azioni.
+
+```
+poll 15s ─► metrics + poll_stats (48 h)
+          └► fleet_daily: riepilogo per host e giorno (ogni 5 min, MON_FLEET_RETENTION_DAYS)
+               └► KPI host/flotta ─► 4 agenti specialisti ─► coordinatore ─► ai_reports
+                                     (LLM opzionale, fallback a regole)
+```
+
+| KPI | Fonte |
+|---|---|
+| Disponibilità 7/30 gg, interruzioni, MTBF, downtime | esito di ogni poll (`poll_stats`) |
+| Riavvii, uptime, unit systemd fallite, errori logind, OOM | blocco `system` della sonda v7 |
+| Pacchetti da aggiornare, riavvio richiesto (e da quanti giorni) | `packages` + `/var/run/reboot-required` |
+| Aggiornamenti automatici: attivi, ultima esecuzione, esito, errori 7 gg | log di `unattended-upgrades` + `apt/history.log` |
+| SAI medio/massimo, eventi alti, CVE con exploit/critiche | SAI engine + ultima scansione nmap |
+| Disco peggiore, giorni stimati al 90% (regressione 14 gg), RAM/carico per core, resa | `disk_mounts` + metriche |
+
+- **Salute** (0–100) = 35% stabilità + 25% aggiornamenti + 20% sicurezza + 20% capacità; i pesi si
+  ricalibrano sui soli punteggi disponibili (host nuovi).
+- **Resa**: `sottoutilizzato` (RAM < 30% e carico/core < 0,2), `sotto pressione` (RAM p95 ≥ 90% o
+  carico/core p95 ≥ 1), altrimenti `bilanciato`.
+- **Agenti**: stabilità, aggiornamenti & automatismi, sicurezza, capacità & resa. Ognuno riceve solo
+  la propria sezione di KPI in JSON e risponde in JSON validato; il coordinatore unisce le analisi in
+  titolo, sintesi, trend e massimo 6 azioni. All'LLM non arrivano log grezzi, segreti o IP.
+- **Cadenza**: una volta al giorno a `MON_AI_HOUR` (restart-safe) + pulsante **↻ analizza** (admin).
+  Il riepilogo compare anche in testa al report email.
+- **API** (autenticate): `GET /api/ai/overview`, `GET /api/ai/reports`, `GET /api/ai/report?id=N`,
+  `POST /api/ai/analyze` (admin).
+- La sonda resta **read-only**: legge `/proc`, `systemctl --failed`, `journalctl` (ultima ora) e i log apt.
+
 ## Report & Avvisi (email)
 
 - **Report giornaliero** (`tools/email-report.py`) HTML (tabelle ordinate, badge RAG, grafici a barre
@@ -597,6 +711,103 @@ GPMON_DB=data/metrics.db python3 tools/db-backup.py
 
 ---
 
+## Backup & Snapshot dei server (restic → off-site)
+
+Oltre al backup del proprio DB, GPMonitor può **fare da grilletto** per il backup dei
+server monitorati, direttamente dalla dashboard. Il pulsante **💾 Backup / Snapshot** (accanto
+alla barra "Finestra", visibile solo agli admin) apre un drawer in due passi:
+
+1. **Cosa** — scelta fra:
+   - **Backup dati** — dump DB + volumi Docker + config (leggero, incrementale, uso quotidiano);
+   - **Snapshot completo** — immagine dell'intera root `/` del server (bare-metal restore, pesante).
+   
+   e **su quali server** (tutti o selezione singola via checkbox).
+2. **Conferma** — un secondo drawer riepiloga operazione, destinazione e lista server e
+   richiede una **doppia conferma** (spunta esplicita) prima di eseguire. **Nulla parte** finché
+   non si preme *Continua* **e** si conferma qui: il primo drawer è solo selezione.
+
+Sotto il pulsante *Continua* c'è lo **storico**: la tabella degli snapshot presenti nei repo dei
+server selezionati (letta live con `restic snapshots`), con tipo, data e ID. Da lì si può
+**eliminare** un singolo snapshot (`restic forget --prune`, con conferma) e **interrompere** un
+backup/snapshot in corso — restic è **interrompibile**: un SIGTERM lascia il repository
+consistente (lo snapshot parziale non viene creato, il prossimo run riprende grazie al dedup).
+
+Ogni server fa il backup **di sé stesso**: GPMonitor invia solo l'azione `backup`/`snapshot`
+sul canale a **comando forzato** (vedi *Sonda a comando forzato*), che lancia in background lo
+script host `gpmon-backup.sh`. I dati non transitano dal collector.
+
+### Motore: restic + rclone
+
+Lo strumento è [**restic**](https://restic.net) (backup cifrato, deduplicato, incrementale)
+appoggiato al backend [**rclone**](https://rclone.org): un **repository cifrato per host**. Nulla
+è specifico del provider — la destinazione è un qualsiasi *remote* rclone. Sono documentati due
+percorsi: **cloud (Dropbox)** oppure **un server con disco capiente**.
+
+Su ogni host serve un provisioning una-tantum (come `root`):
+
+```bash
+# 1) binari
+apt-get install -y restic rclone   # oppure: restic self-update se la versione distro è vecchia
+
+# 2) password del repo (la STESSA su tutti gli host; SENZA di essa i backup sono irrecuperabili)
+install -d -m 700 /etc/gpmon-backup
+printf '%s' 'PASSWORD-SEGRETA-CONDIVISA' > /etc/gpmon-backup/restic-pass && chmod 600 /etc/gpmon-backup/restic-pass
+
+# 3) script host + canale azioni
+install -m 755 gpmon-backup.sh /usr/local/bin/gpmon-backup.sh
+# gpmon-action.py già installato come comando forzato (vedi "Sonda a comando forzato"):
+#   verifica che la sua whitelist includa 'backup' e 'snapshot'
+```
+
+Lo script scrive nel repo `rclone:<remote>:repos/<hostname>` e applica retention
+`--keep-daily 7 --keep-weekly 4 --keep-monthly 6` per tag. Log host: `/var/log/gpmon-backup.log`.
+
+#### Opzione A — destinazione **Dropbox** (via API rclone)
+
+```bash
+# crea una App Dropbox "Scoped / App folder", poi autorizza rclone:
+rclone config create dropbox dropbox client_id <APP_KEY> client_secret <APP_SECRET>
+#   -> apre il browser; ATTENZIONE: aggiungi http://localhost:53682/ (http, con slash finale)
+#      fra gli OAuth Redirect URI dell'app Dropbox, altrimenti "Invalid redirect_uri".
+rclone about dropbox:        # verifica quota (Total/Used/Free)
+```
+
+Il `refresh_token` finisce in `/root/.config/rclone/rclone.conf`. Consigli:
+- usa un'app di tipo **App folder** così restic vede solo la propria cartella;
+- se la cartella è dentro un Dropbox sincronizzato, escludila dalla **sync selettiva** dei device
+  offline (i dati sono scritti lato-server via API, non serve scaricarli in locale);
+- annota `refresh_token` e password restic in un vault/`SECRETS.md` **fuori dal repo git**.
+
+#### Opzione B — destinazione **server con disco capiente** (SFTP)
+
+Se preferisci non usare il cloud, elegge un server con un disco grande come deposito:
+
+```bash
+# sul deposito: un utente dedicato + cartella dei repo (es. /srv/backups)
+# su ogni host da salvare, configura il remote SFTP verso il deposito:
+rclone config create deposito sftp host backup.interno user backup \
+       key_file /root/.ssh/id_backup
+# repo per host: rclone:deposito:/srv/backups/repos/<hostname>
+```
+
+Poi imposta in `gpmon-backup.sh` il remote (`dropbox` → `deposito`) o passa `RCLONE_REMOTE`.
+Il resto (cifratura, dedup, retention) è identico: cambia solo *dove* atterrano i blocchi.
+
+### Restore (esempi)
+
+```bash
+export RESTIC_PASSWORD_FILE=/etc/gpmon-backup/restic-pass
+restic -r rclone:<remote>:repos/<host> snapshots           # lista
+restic -r rclone:<remote>:repos/<host> restore latest --target /tmp/restore
+# DB Postgres:  docker exec -i <pg> psql -U postgres < dumps/<db>.sql
+```
+
+> ⚠️ La password del repo restic è l'**unico** modo per rileggere i backup: custodiscila in
+> un vault. Il canale azioni è whitelistato (nessuna shell, nessun comando distruttivo) e
+> l'operazione richiede ruolo **admin** più la doppia conferma nella UI.
+
+---
+
 ## API principali
 
 | Endpoint | Metodo | Note |
@@ -606,6 +817,11 @@ GPMON_DB=data/metrics.db python3 tools/db-backup.py
 | `/api/scans` / `/api/scan` | GET/POST | Riepiloghi CVE / avvio scansione (admin). |
 | `/api/security/*` | GET | Security Activity Dashboard (overview, history, events, peers, ports). |
 | `/api/hosts` | GET/POST/DELETE | Gestione host (admin). |
+| `/api/action` | POST | Azione di controllo whitelistata su **un** host (admin). |
+| `/api/fleet-op` | POST | Backup/snapshot su **più** host in un colpo (admin). `{op:"backup"\|"snapshot", hosts:[]}` (vuoto = tutti). |
+| `/api/backup-history` | POST | Storico snapshot per host (`restic snapshots`, in parallelo) (admin). |
+| `/api/backup-forget` | POST | Elimina uno snapshot `{host,id}` (`restic forget --prune`) (admin). |
+| `/api/backup-cancel` | POST | Interrompe backup/snapshot in corso `{hosts:[]}` (SIGTERM) (admin). |
 | `/api/settings` | GET/POST | Impostazioni (`nmap_vuln`, `report_email`, `nmap_interval_hours`, `nmap_error_retry_s`) (admin). |
 | `/api/register` `/api/login` `/api/logout` `/api/users*` | POST/GET | Auth e gestione utenti. |
 

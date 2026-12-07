@@ -27,12 +27,21 @@ services:
       MON_NMAP_VULN: "${MON_NMAP_VULN:-0}"
       MON_NMAP_VULN_CAP: "${MON_NMAP_VULN_CAP:-0}"
       MON_REPORT_EMAIL: "${MON_REPORT_EMAIL:-}"
+      MON_GITLAB_URL: "${MON_GITLAB_URL:-}"
+      MON_TZ: "${MON_TZ:-UTC}"
+      MON_AI: "${MON_AI:-1}"
+      MON_AI_HOUR: "${MON_AI_HOUR:-6}"
+      MON_AI_LLM_URL: "${MON_AI_LLM_URL:-}"
+      MON_AI_LLM_MODEL: "${MON_AI_LLM_MODEL:-}"
+      MON_AI_LLM_KEY: "${MON_AI_LLM_KEY:-}"
+      MON_AI_LLM_VERIFY_SSL: "${MON_AI_LLM_VERIFY_SSL:-1}"
+      MON_FLEET_RETENTION_DAYS: "${MON_FLEET_RETENTION_DAYS:-400}"
       MON_SSH_KEY: "/app/ssh/monitor_ed25519"
       MON_DATA_DIR: "/app/data"
     volumes:
       - ./ssh:/app/ssh:ro     # chiave privata di monitoraggio (sola lettura)
       - ./data:/app/data      # SQLite + known_hosts (persistente)
-    mem_limit: 256m
+    mem_limit: 2g
     logging:
       driver: json-file
       options: {max-size: "5m", max-file: "3"}

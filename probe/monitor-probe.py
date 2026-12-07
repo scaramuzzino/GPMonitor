@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import time
 
-PROBE_VERSION = 3
+PROBE_VERSION = 7
 
 
 def run(cmd, timeout=10):
@@ -139,6 +139,55 @@ def net():
             })
     except Exception:
         pass
+    return res
+
+
+def _ip_kind(ip, iface):
+    """Classifica un IPv4: tailscale (CGNAT 100.64/10 o iface tailscale*), private
+    (RFC1918), public, oppure loopback/linklocal (scartati a monte)."""
+    if iface.startswith("tailscale") or iface == "ts0":
+        return "tailscale"
+    try:
+        o = [int(x) for x in ip.split(".")]
+        a, b = o[0], o[1]
+    except Exception:
+        return "other"
+    if a == 127:
+        return "loopback"
+    if a == 169 and b == 254:
+        return "linklocal"
+    if a == 100 and 64 <= b <= 127:
+        return "tailscale"
+    if a == 10 or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168):
+        return "private"
+    return "public"
+
+
+def ipaddrs():
+    """IPv4 dell'host per interfaccia, classificati (public/private/tailscale).
+    Solo comando di sistema `ip` (niente chiamate esterne: lo scope resta on-premise)."""
+    # interfacce virtuali/container: non rappresentano l'identità dell'host -> scartate
+    skip = ("docker", "br-", "veth", "virbr", "cni", "flannel", "kube", "cali", "cilium", "lo")
+    out = run(["ip", "-o", "-4", "addr", "show"])
+    seen, res = set(), []
+    for line in out.splitlines():
+        parts = line.split()
+        if "inet" not in parts:
+            continue
+        try:
+            iface = parts[1]
+            ip = parts[parts.index("inet") + 1].split("/")[0]
+        except Exception:
+            continue
+        if iface.startswith(skip):
+            continue
+        kind = _ip_kind(ip, iface)
+        if kind in ("loopback", "linklocal") or ip in seen:
+            continue
+        seen.add(ip)
+        res.append({"ip": ip, "iface": iface, "kind": kind})
+    order = {"public": 0, "tailscale": 1, "private": 2, "other": 3}
+    res.sort(key=lambda x: order.get(x["kind"], 9))
     return res
 
 
@@ -366,6 +415,354 @@ def packages():
     return {"installed": installed, "upgradable": sorted(set(upgradable))}
 
 
+def gitlab_probe():
+    """Rileva un'istanza GitLab in container e ne raccoglie metriche/stato (READ-ONLY).
+    Ritorna None se sull'host non c'è alcun container GitLab (nessun overhead altrove).
+    Rilevamento per immagine (gitlab/gitlab-ce|ee), esclude gitlab-runner."""
+    if not have("docker"):
+        return None
+    cname = None
+    for line in run(["docker", "ps", "--format", "{{.Names}}\t{{.Image}}"]).splitlines():
+        p = line.split("\t")
+        if len(p) >= 2 and "gitlab" in p[1].lower() and "runner" not in p[1].lower():
+            cname = p[0]
+            break
+    if not cname:
+        return None
+
+    # Cache su file: i dati profondi (progetti/utenti/backup) cambiano lentamente,
+    # quindi si aggiornano ogni CACHE_TTL secondi e NON a ogni giro sonda (che è frequente).
+    # La salute in tempo reale del container GitLab resta comunque nella sezione "docker".
+    CACHE_FILE = "/tmp/gpmon-gitlab-cache.json"
+    CACHE_TTL = 120
+    try:
+        if time.time() - os.stat(CACHE_FILE).st_mtime < CACHE_TTL:
+            with open(CACHE_FILE) as _f:
+                cached = json.load(_f)
+            if isinstance(cached, dict) and cached.get("container") == cname:
+                cached["cached"] = True
+                return cached
+    except Exception:
+        pass
+
+    def G(args, timeout=15):
+        return run(["docker", "exec", cname] + args, timeout=timeout)
+
+    out = {"container": cname}
+
+    # --- versione / edizione (es. "gitlab-ce 19.0.8") ---
+    vm = G(["head", "-1", "/opt/gitlab/version-manifest.txt"]).strip()
+    if vm:
+        parts = vm.split()
+        out["edition"] = parts[0] if parts else None
+        out["version"] = parts[1] if len(parts) > 1 else None
+
+    # --- servizi runit (gitlab-ctl status): due voci per riga, si scarta 'log' ---
+    services = {}
+    for line in G(["gitlab-ctl", "status"], timeout=20).splitlines():
+        for state, name in re.findall(r"(run|down|fail):\s+([a-z0-9\-]+):", line):
+            if name == "log":
+                continue
+            services[name] = state
+    if services:
+        out["services"] = services
+        out["services_up"] = sum(1 for v in services.values() if v == "run")
+        out["services_total"] = len(services)
+        out["healthy"] = all(v == "run" for v in services.values())
+
+    # --- metriche + liste dal DB in UNA sola query psql -> JSON ---
+    sql = (
+        "SELECT json_build_object("
+        "'projects',(SELECT count(*) FROM projects),"
+        "'users',(SELECT count(*) FROM users),"
+        "'groups',(SELECT count(*) FROM namespaces WHERE type='Group'),"
+        "'db_size',pg_size_pretty(pg_database_size(current_database())),"
+        "'projects_list',(SELECT json_agg(x) FROM (SELECT (n.path||'/'||p.path) AS full,"
+        " pg_size_pretty(COALESCE(ps.storage_size,0)) AS size, COALESCE(ps.storage_size,0) AS bytes,"
+        " p.last_activity_at::date::text AS active,"
+        " CASE p.visibility_level WHEN 0 THEN 'private' WHEN 10 THEN 'internal' WHEN 20 THEN 'public' END AS vis"
+        " FROM projects p JOIN namespaces n ON n.id=p.namespace_id"
+        " LEFT JOIN project_statistics ps ON ps.project_id=p.id"
+        " ORDER BY COALESCE(ps.storage_size,0) DESC, p.last_activity_at DESC NULLS LAST LIMIT 100) x),"
+        "'users_list',(SELECT json_agg(u) FROM (SELECT username,"
+        " CASE WHEN admin THEN 'admin' ELSE 'user' END AS role, state,"
+        " otp_required_for_login AS twofa FROM users ORDER BY id LIMIT 60) u)"
+        ")"
+    )
+    raw = G(["gitlab-psql", "-tAc", sql], timeout=25).strip()
+    if raw:
+        try:
+            out["db"] = json.loads(raw)
+        except Exception:
+            pass
+
+    # --- ultimo backup (nome, dimensione, età in ore) ---
+    info = G(["bash", "-lc",
+              "f=$(ls -t /var/opt/gitlab/backups/*_gitlab_backup.tar 2>/dev/null | head -1); "
+              "if [ -n \"$f\" ]; then printf '%s\\t%s\\t%s' \"$(basename \"$f\")\" "
+              "\"$(stat -c %s \"$f\")\" \"$(stat -c %Y \"$f\")\"; fi"]).strip()
+    if info:
+        pp = info.split("\t")
+        if len(pp) == 3:
+            try:
+                out["backup"] = {"file": pp[0], "size": int(pp[1]),
+                                 "age_h": round((time.time() - int(pp[2])) / 3600.0, 1)}
+            except Exception:
+                out["backup"] = {"file": pp[0]}
+    else:
+        out["backup"] = None
+
+    try:
+        with open(CACHE_FILE, "w") as _f:
+            json.dump(out, _f)
+    except Exception:
+        pass
+    return out
+
+
+def mail_probe():
+    """Rileva un mailserver Mailu in container e ne raccoglie stato/metriche (READ-ONLY).
+    Ritorna None se non c'è. Cache 120s (dati lenti, non a ogni giro sonda)."""
+    if not have("docker"):
+        return None
+    ps = run(["docker", "ps", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"])
+    mailu = []
+    for line in ps.splitlines():
+        p = line.split("\t")
+        if len(p) >= 3 and "mailu/" in p[1].lower():
+            mailu.append(p)
+    if not mailu:
+        return None
+
+    CACHE = "/tmp/gpmon-mail-cache.json"
+    try:
+        if time.time() - os.stat(CACHE).st_mtime < 120:
+            with open(CACHE) as _f:
+                cached = json.load(_f)
+            if isinstance(cached, dict):
+                cached["cached"] = True
+                return cached
+    except Exception:
+        pass
+
+    out = {"stack": "mailu"}
+    # versione dal tag immagine (es. ghcr.io/mailu/postfix:2024.06 -> 2024.06)
+    for n, img, st in mailu:
+        out["version"] = img.rsplit(":", 1)[1] if ":" in img else None
+        break
+    # componenti: ruolo -> stato (mailu-smtp-1 -> smtp)
+    comps = {}
+    for n, img, st in mailu:
+        role = n.replace("mailu-", "").rsplit("-", 1)[0] or n
+        comps[role] = "run" if st == "running" else st
+    out["components"] = comps
+    out["components_up"] = sum(1 for v in comps.values() if v == "run")
+    out["components_total"] = len(comps)
+    out["healthy"] = all(v == "run" for v in comps.values())
+
+    def cont(role):
+        for n, img, st in mailu:
+            if role in n:
+                return n
+        return None
+    smtp, admin = cont("smtp"), cont("admin")
+    # coda postfix
+    if smtp:
+        q = run(["docker", "exec", smtp, "sh", "-c", "postqueue -p 2>/dev/null | tail -1"]).strip()
+        if "is empty" in q:
+            out["queue"] = 0
+        else:
+            m = re.search(r"in\s+(\d+)\s+Request", q)
+            out["queue"] = int(m.group(1)) if m else None
+    # account/domini/alias dal DB Mailu (via python3 nel container admin)
+    if admin:
+        try:
+            code = ('import sqlite3;c=sqlite3.connect("/data/main.db");'
+                    'print(c.execute("SELECT count(*) FROM user").fetchone()[0],'
+                    'c.execute("SELECT count(*) FROM domain").fetchone()[0],'
+                    'c.execute("SELECT count(*) FROM alias").fetchone()[0])')
+            r = run(["docker", "exec", admin, "python3", "-c", code], timeout=15).strip().split()
+            if len(r) == 3:
+                out["accounts"], out["domains"], out["aliases"] = int(r[0]), int(r[1]), int(r[2])
+        except Exception:
+            pass
+        # lista email account (max 100)
+        try:
+            code = ("import sqlite3;c=sqlite3.connect('/data/main.db');"
+                    "print(chr(10).join(x[0] for x in c.execute('SELECT email FROM user ORDER BY email')))")
+            emails = run(["docker", "exec", admin, "python3", "-c", code], timeout=15).strip().splitlines()
+            out["accounts_list"] = [e for e in emails if e][:100]
+        except Exception:
+            pass
+
+    def logcount(cont, pat_re, since="24h"):
+        try:
+            r = subprocess.run(["docker", "logs", "--since", since, cont],
+                               capture_output=True, text=True, timeout=25)
+            logs = (r.stdout or "") + (r.stderr or "")
+            rx = re.compile(pat_re)
+            return sum(1 for ln in logs.splitlines() if rx.search(ln))
+        except Exception:
+            return None
+
+    # flusso mail ultime 24h (log postfix)
+    if smtp:
+        out["mail24h"] = {
+            "sent": logcount(smtp, r"status=sent"),
+            "deferred": logcount(smtp, r"status=deferred"),
+            "bounced": logcount(smtp, r"status=bounced"),
+        }
+    # sospetti spam ultime 24h (azioni rspamd nel log antispam)
+    antispam = cont("antispam")
+    if antispam:
+        out["spam24h"] = logcount(antispam, r"action:\s*(reject|add header|rewrite subject|soft reject|greylist)")
+
+    try:
+        with open(CACHE, "w") as _f:
+            json.dump(out, _f)
+    except Exception:
+        pass
+    return out
+
+
+def k8s_detect():
+    """Rilevamento simbolico di Kubernetes (nessuna gestione per ora, solo icona)."""
+    for b in ("k3s", "kubelet", "kubectl", "microk8s"):
+        if have(b):
+            return {"detected": True, "kind": b}
+    if have("docker"):
+        imgs = run(["docker", "ps", "--format", "{{.Image}}"])
+        if re.search(r"k8s|kube|k3s|rancher", imgs, re.I):
+            return {"detected": True, "kind": "container"}
+    return None
+
+
+def _read(path, limit=None):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read() if limit is None else f.read(limit)
+    except Exception:
+        return None
+
+
+def _tail(path, nbytes=65536):
+    """Ultimi nbytes di un file di log (economico anche su log grandi)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - nbytes))
+            return f.read().decode("utf-8", "replace")
+    except Exception:
+        return None
+
+
+def _apt_history(days=7):
+    """Esecuzioni apt degli ultimi `days` giorni da /var/log/apt/history.log:
+    quante, quante automatiche (unattended-upgrade), pacchetti toccati, ultima."""
+    txt = _tail("/var/log/apt/history.log", 262144)
+    if txt is None:
+        return None
+    since = time.time() - days * 86400
+    runs, auto, pkgs, last_ts, last_auto_ts = 0, 0, 0, None, None
+    for block in txt.split("\n\n"):
+        m = re.search(r"^Start-Date:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})", block, re.M)
+        if not m:
+            continue
+        try:
+            ts = time.mktime(time.strptime(m.group(1) + " " + m.group(2), "%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            continue
+        is_auto = "unattended-upgrade" in block
+        if ts >= since:
+            runs += 1
+            auto += 1 if is_auto else 0
+            for kind in ("Upgrade:", "Install:"):
+                for line in block.splitlines():
+                    if line.startswith(kind):
+                        pkgs += line.count("),") + 1
+        last_ts = max(last_ts or 0, ts)
+        if is_auto:
+            last_auto_ts = max(last_auto_ts or 0, ts)
+    return {"runs_7d": runs, "auto_runs_7d": auto, "pkgs_7d": pkgs,
+            "last_ts": int(last_ts) if last_ts else None,
+            "last_auto_ts": int(last_auto_ts) if last_auto_ts else None}
+
+
+def _unattended():
+    """Stato degli aggiornamenti automatici (Debian/Ubuntu): abilitati, ultima
+    esecuzione dello script e suo esito, dal log di unattended-upgrades."""
+    conf = (_read("/etc/apt/apt.conf.d/20auto-upgrades") or "") + \
+           (_read("/etc/apt/apt.conf.d/50unattended-upgrades", 4096) or "")
+    if not conf and not os.path.exists("/usr/bin/unattended-upgrade"):
+        return None
+    enabled = bool(re.search(r'Unattended-Upgrade\s+"1"', conf))
+    log = _tail("/var/log/unattended-upgrades/unattended-upgrades.log", 131072) or ""
+    last_ts, result, errors_7d = None, None, 0
+    since = time.time() - 7 * 86400
+    for line in log.splitlines():
+        m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ (\w+) (.*)", line)
+        if not m:
+            continue
+        try:
+            ts = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            continue
+        level, msg = m.group(2), m.group(3)
+        if msg.startswith("Starting unattended upgrades script"):
+            last_ts, result = ts, "running"
+        elif level in ("ERROR", "CRITICAL"):
+            result = "error"
+            if ts >= since:
+                errors_7d += 1
+        elif result != "error" and ("All upgrades installed" in msg or "No packages found" in msg):
+            result = "ok"
+        elif result != "error" and "Packages that will be upgraded" in msg:
+            result = "upgrading"
+    return {"enabled": enabled, "last_run_ts": int(last_ts) if last_ts else None,
+            "last_result": result, "errors_7d": errors_7d}
+
+
+def system_health():
+    """Stabilita' e automatismi (sola lettura): uptime/boot, carico, riavvio
+    richiesto, unit systemd fallite, errori logind e OOM nell'ultima ora, esito
+    degli aggiornamenti automatici e attivita' apt recente."""
+    res = {"uptime_s": None, "boot_ts": None, "load": None, "reboot_required": None,
+           "reboot_pkgs": [], "failed_units": None, "logind_errors_1h": None,
+           "oom_kills_1h": None, "unattended": None, "apt": None}
+    up = _read("/proc/uptime")
+    if up:
+        try:
+            res["uptime_s"] = int(float(up.split()[0]))
+            res["boot_ts"] = int(time.time()) - res["uptime_s"]
+        except Exception:
+            pass
+    la = _read("/proc/loadavg")
+    if la:
+        try:
+            res["load"] = [float(x) for x in la.split()[:3]]
+        except Exception:
+            pass
+    if os.path.isdir("/var/run") or os.path.isdir("/run"):
+        res["reboot_required"] = os.path.exists("/var/run/reboot-required")
+        pk = _read("/var/run/reboot-required.pkgs") or ""
+        res["reboot_pkgs"] = sorted({x.strip() for x in pk.splitlines() if x.strip()})[:20]
+    if have("systemctl"):
+        out = run(["systemctl", "--failed", "--no-legend", "--plain"], timeout=10)
+        res["failed_units"] = [l.split()[0] for l in out.splitlines() if l.strip()][:20]
+    if have("journalctl"):
+        j = run(["journalctl", "-u", "ssh.service", "-u", "sshd.service", "-u", "systemd-logind.service",
+                 "--since", "-1h", "-q", "--no-pager", "-g", "Failed to create session|Timer expired"],
+                timeout=15)
+        res["logind_errors_1h"] = len([l for l in j.splitlines() if l.strip()])
+        k = run(["journalctl", "-k", "--since", "-1h", "-q", "--no-pager", "-g",
+                 "Out of memory|oom-kill"], timeout=10)
+        res["oom_kills_1h"] = len([l for l in k.splitlines() if "Killed process" in l or "oom-kill" in l])
+    res["unattended"] = _unattended()
+    res["apt"] = _apt_history()
+    return res
+
+
 def main():
     doc = {
         "v": PROBE_VERSION,
@@ -375,12 +772,17 @@ def main():
         "ram": ram(),
         "disk": disk(),
         "net": net(),
+        "ipaddrs": ipaddrs(),
         "conns": conns(),
         "flows": flows(),
         "docker": docker_containers(),
         "docker_images": docker_images_count(),
         "security": security(),
         "packages": packages(),
+        "gitlab": gitlab_probe(),
+        "mail": mail_probe(),
+        "k8s": k8s_detect(),
+        "system": system_health(),
     }
     print(json.dumps(doc, separators=(",", ":")))
 

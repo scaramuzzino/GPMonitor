@@ -18,14 +18,22 @@ import secrets
 import sqlite3
 import statistics
 import subprocess
+import tempfile
+import shutil
+import urllib.request
+import urllib.parse
 import threading
+import concurrent.futures
 import time
 import xml.etree.ElementTree as ET
 from collections import deque
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, parse_qs
 # Security Activity Index engine (funzioni pure, testabili senza DB/SSH)
+import fleet_agents
+import fleet_kpi
 from sai_engine import (
     SAI_WEIGHTS, SECURITY_THRESHOLDS, SAI_HYSTERESIS, SENSITIVE_PORTS,
     safe_rate as _safe_rate, baseline_values as _baseline_values,
@@ -34,8 +42,8 @@ from sai_engine import (
 )
 
 # ---------------------------------------------------------------- versione
-VERSION = "v3.0"
-BUILD_DATE = "2026-08-23 16:10"
+VERSION = "v4.5"
+BUILD_DATE = "2026-08-30 16:45"
 AUTHOR = "Stefano Scaramuzzino"
 REPORT_EMAIL = os.environ.get("MON_REPORT_EMAIL", "")
 
@@ -58,8 +66,39 @@ BIND = os.environ.get("MON_BIND", "127.0.0.1:8888")
 INTERVAL = int(os.environ.get("MON_INTERVAL", "15"))
 RETENTION_H = int(os.environ.get("MON_RETENTION_HOURS", "48"))
 SSH_KEY = os.environ.get("MON_SSH_KEY", "/app/ssh/monitor_ed25519")
+ACTION_KEY = os.environ.get("MON_ACTION_KEY", "/app/ssh/action_ed25519")  # canale CONTROLLO (whitelist)
+# GitLab: analisi codice/README/SBOM per progetto (clona da factory con token dedicato)
+GITLAB_URL = os.environ.get("MON_GITLAB_URL", "").replace("https://", "").replace("http://", "").strip("/")
+# scheduler: rigenera automaticamente metriche codice + SBOM/CVE di ogni progetto (cadenza giornaliera)
+METRICS_INTERVAL_H = int(os.environ.get("MON_METRICS_INTERVAL_H", "24"))
+
+
+def _gitlab_token():
+    if not GITLAB_URL:
+        return ""   # integrazione GitLab disattivata finche' MON_GITLAB_URL non e' impostato
+    tok = os.environ.get("MON_GITLAB_TOKEN", "").strip()
+    if not tok:
+        f = os.environ.get("MON_GITLAB_TOKEN_FILE", "/app/ssh/gitlab_token")
+        try:
+            tok = open(f).read().strip()
+        except Exception:
+            tok = ""
+    return tok
 DATA_DIR = os.environ.get("MON_DATA_DIR", "/app/data")
 # --- scansione nmap (agentless, on-premise) ---
+# ---- Analisi AI della flotta (KPI giornalieri + agenti LLM opzionali, endpoint OpenAI-compatibile)
+AI_ENABLED = os.environ.get("MON_AI", "1") not in ("0", "false", "no", "")
+AI_LLM_URL = os.environ.get("MON_AI_LLM_URL", "").strip()          # es. https://llm.example.org/v1 (vuoto = solo regole)
+AI_LLM_MODEL = os.environ.get("MON_AI_LLM_MODEL", "").strip()
+AI_LLM_KEY = os.environ.get("MON_AI_LLM_KEY", "").strip()
+AI_LLM_VERIFY_SSL = os.environ.get("MON_AI_LLM_VERIFY_SSL", "1") not in ("0", "false", "no", "")
+AI_HOUR = int(os.environ.get("MON_AI_HOUR", "6"))                  # ora locale (MON_TZ) dell'analisi giornaliera
+FLEET_RETENTION_DAYS = int(os.environ.get("MON_FLEET_RETENTION_DAYS", "400"))
+try:
+    from zoneinfo import ZoneInfo
+    LOCAL_TZ = ZoneInfo(os.environ.get("MON_TZ", "UTC"))
+except Exception:
+    LOCAL_TZ = timezone.utc
 NMAP_ENABLED = os.environ.get("MON_NMAP", "1") not in ("0", "false", "no", "")
 NMAP_INTERVAL_H = int(os.environ.get("MON_NMAP_INTERVAL_HOURS", "6"))   # rescan automatico ogni N ore
 NMAP_ERROR_RETRY_S = int(os.environ.get("MON_NMAP_ERROR_RETRY_S", "900"))  # uno scan FALLITO riprova dopo N s (non aspetta l'intervallo pieno)
@@ -101,6 +140,10 @@ _lock = threading.Lock()
 _latest = {}   # name -> enriched snapshot (dict) or {"error": ...}
 _prev = {}     # name -> (ts, {counters}) per il calcolo dei rate
 HOSTS = []     # [(name, target)] — lista viva, modificabile a caldo dalla config
+HOST_DESCR = {}  # name -> descrizione libera del server (editabile da Config)
+HOST_PROVIDER = {}  # name -> provider (hetzner/ovh/aws/...) per l'icona in dashboard
+# provider ammessi per l'icona in dashboard (slug minuscolo); "" = nessuno
+PROVIDERS = {"hetzner", "ovh", "aws", "gcp", "azure", "scaleway", "contabo", "digitalocean", "other"}
 _scan_lock = threading.Lock()
 _scans_running = set()   # nomi host con una scansione nmap in corso
 
@@ -138,8 +181,8 @@ def save_hosts():
     with db() as c:
         c.execute("DELETE FROM hosts")
         c.executemany(
-            "INSERT INTO hosts (name, target, added) VALUES (?,?,?)",
-            [(n, t, now) for n, t in HOSTS],
+            "INSERT INTO hosts (name, target, added, descr, provider) VALUES (?,?,?,?,?)",
+            [(n, t, now, HOST_DESCR.get(n), HOST_PROVIDER.get(n)) for n, t in HOSTS],
         )
 
 
@@ -156,10 +199,12 @@ def _migrate_json(path):
 
 def load_hosts():
     """Carica gli host da SQLite; migra da hosts.json e altrimenti semina da MON_HOSTS."""
-    global HOSTS
+    global HOSTS, HOST_DESCR, HOST_PROVIDER
     with db() as c:
-        rows = c.execute("SELECT name, target FROM hosts").fetchall()
+        rows = c.execute("SELECT name, target, descr, provider FROM hosts ORDER BY rowid").fetchall()
     HOSTS = [(r["name"], r["target"]) for r in rows]
+    HOST_DESCR = {r["name"]: r["descr"] for r in rows if r["descr"]}
+    HOST_PROVIDER = {r["name"]: r["provider"] for r in rows if r["provider"]}
     if not HOSTS:  # DB vuoto: prova a migrare il vecchio hosts.json
         arr = _migrate_json(HOSTS_FILE)
         if arr:
@@ -462,6 +507,21 @@ def init_db():
             )
         """)
         c.execute("CREATE INDEX IF NOT EXISTS idx_metrics_host_ts ON metrics(host, ts)")
+        # storico per-mount: metrics tiene solo disk_pct della root (/), mentre le
+        # card mostrano TUTTI i mount. Qui storicizziamo ogni filesystem ad ogni
+        # poll, per poter fare trend/proiezioni sul disco critico (es. /var/lib/docker).
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS disk_mounts (
+                host TEXT NOT NULL,
+                ts INTEGER NOT NULL,
+                mount TEXT NOT NULL,
+                fstype TEXT,
+                used_bytes INTEGER,
+                total_bytes INTEGER,
+                pct REAL
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_disk_mounts_host_mount_ts ON disk_mounts(host, mount, ts)")
         # migrazione: colonne docker aggregate (util CPU% e MEM%) per lo storico del pannello Docker
         have = {r["name"] for r in c.execute("PRAGMA table_info(metrics)")}
         for col in ("dock_cpu", "dock_mem"):
@@ -479,12 +539,68 @@ def init_db():
                           ("sai", "INTEGER")):
             if col not in have:
                 c.execute("ALTER TABLE metrics ADD COLUMN %s %s" % (col, decl))
+        # migrazione: stabilita' e automatismi (sonda v7, blocco "system") per l'Analisi AI
+        for col, decl in (("uptime_s", "INTEGER"), ("load_pc", "REAL"), ("reboot_req", "INTEGER"),
+                          ("failed_units", "INTEGER"), ("logind_err_1h", "INTEGER"),
+                          ("oom_1h", "INTEGER"), ("upgradable", "INTEGER")):
+            if col not in have:
+                c.execute("ALTER TABLE metrics ADD COLUMN %s %s" % (col, decl))
+        # Analisi AI: esiti dei poll (disponibilita'), riepiloghi giornalieri, report degli agenti
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS poll_stats (
+                host TEXT NOT NULL, day TEXT NOT NULL,
+                ok INTEGER NOT NULL DEFAULT 0, fail INTEGER NOT NULL DEFAULT 0,
+                outages INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (host, day)
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS fleet_daily (
+                day TEXT NOT NULL, host TEXT NOT NULL, ts INTEGER NOT NULL,
+                final INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL,
+                PRIMARY KEY (day, host)
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS ai_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL, day TEXT NOT NULL, trigger TEXT, status TEXT,
+                model TEXT, duration_ms INTEGER, kpi_json TEXT, result_json TEXT
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_ai_reports_ts ON ai_reports(ts)")
         # persistenza consolidata in SQLite (prima erano hosts.json / users.json)
         c.execute("""
             CREATE TABLE IF NOT EXISTS hosts (
                 name TEXT PRIMARY KEY,
                 target TEXT NOT NULL,
-                added INTEGER
+                added INTEGER,
+                descr TEXT
+            )
+        """)
+        try:
+            c.execute("ALTER TABLE hosts ADD COLUMN descr TEXT")
+        except Exception:
+            pass
+        # migrazione: provider del server (hetzner/ovh/aws/...) per l'icona in dashboard
+        try:
+            c.execute("ALTER TABLE hosts ADD COLUMN provider TEXT")
+        except Exception:
+            pass
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER, actor TEXT, host TEXT, action TEXT, ok INTEGER, output TEXT
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS project_metrics (
+                project TEXT PRIMARY KEY, ts INTEGER, data TEXT
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS project_sbom (
+                project TEXT PRIMARY KEY, ts INTEGER, data TEXT
             )
         """)
         c.execute("""
@@ -565,6 +681,251 @@ def ssh_probe(target):
     return json.loads(p.stdout)
 
 
+# whitelist AZIONI lato collector (difesa in profondità: l'action-runner la ri-valida)
+ACTION_RE = re.compile(
+    r"^(docker (restart|stop|start) [A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+    r"|gitlab (backup|reconfigure|restart [a-z0-9-]+)"
+    r"|mail (restart [a-z0-9-]+|flush)"
+    r"|backup( (list|cancel|forget [0-9a-fA-F]{6,64}))?"
+    r"|snapshot)$")
+
+
+def run_action(target, action_str, timeout=120):
+    """Esegue un'azione di CONTROLLO su un host via la chiave dedicata a comando forzato.
+    action_str diventa SSH_ORIGINAL_COMMAND lato host, dove gpmon-action.py la valida
+    contro la whitelist ed esegue solo comandi sicuri. Ritorna il dict JSON del runner."""
+    cmd = [
+        "ssh", "-i", ACTION_KEY,
+        "-o", "IdentitiesOnly=yes",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "UserKnownHostsFile=%s" % KNOWN_HOSTS,
+        "-o", "ConnectTimeout=8",
+        "-o", "PreferredAuthentications=publickey",
+        target, action_str,
+    ]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    out = (p.stdout or "").strip()
+    try:
+        return json.loads(out)
+    except Exception:
+        return {"ok": False, "error": (p.stderr or out or "errore ssh").strip()[:500]}
+
+
+def log_action(actor, host, action, ok, output):
+    try:
+        with db() as c:
+            c.execute("INSERT INTO actions (ts,actor,host,action,ok,output) VALUES (?,?,?,?,?,?)",
+                      (int(time.time()), actor, host, action, 1 if ok else 0, (output or "")[:2000]))
+    except Exception:
+        pass
+
+
+def analyze_project(project_path):
+    """Clona shallow un progetto GitLab e calcola metriche codice: righe/linguaggi (cloc)
+    + funzioni/classi/moduli (ctags). Pesante → on-demand. Ritorna un dict."""
+    tok = _gitlab_token()
+    if not tok:
+        return {"error": "token GitLab non configurato (metti il PAT in /opt/gp-monitor/ssh/gitlab_token)"}
+    if not re.match(r"^[A-Za-z0-9._/-]{1,120}$", project_path):
+        return {"error": "path progetto non valido"}
+    url = "https://root:%s@%s/%s.git" % (tok, GITLAB_URL, project_path)
+    tmp = tempfile.mkdtemp(prefix="gpmon-an-")
+    try:
+        p = subprocess.run(["git", "-c", "pack.threads=1", "-c", "core.compression=0",
+                            "clone", "--depth", "1", "--single-branch", "--quiet", url, tmp],
+                           capture_output=True, text=True, timeout=300,
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        if p.returncode != 0:
+            return {"error": "clone fallito: " + (p.stderr or "").strip()[:200]}
+        out = {"project": project_path, "ts": int(time.time())}
+        # righe di codice per linguaggio (cloc)
+        c = subprocess.run(["cloc", "--json", "--quiet", "--timeout", "90",
+                           "--exclude-dir=.git,node_modules,vendor,dist,build,__pycache__", tmp],
+                          capture_output=True, text=True, timeout=240)
+        try:
+            j = json.loads(c.stdout or "{}")
+            out["languages"] = sorted(
+                [{"lang": k, "files": v["nFiles"], "code": v["code"], "comment": v["comment"], "blank": v["blank"]}
+                 for k, v in j.items() if k not in ("header", "SUM")],
+                key=lambda x: x["code"], reverse=True)
+            s = j.get("SUM", {})
+            out["files"], out["code"] = s.get("nFiles"), s.get("code")
+            out["comment"], out["blank"] = s.get("comment"), s.get("blank")
+        except Exception:
+            pass
+        # funzioni/classi/moduli (universal-ctags)
+        t = subprocess.run(["ctags", "-R", "--output-format=json", "--fields=+K", "-f", "-",
+                           "--exclude=.git", "--exclude=node_modules", "--exclude=vendor", tmp],
+                          capture_output=True, text=True, timeout=180)
+        kinds = {}
+        for line in t.stdout.splitlines():
+            try:
+                k = json.loads(line).get("kind")
+                if k:
+                    kinds[k] = kinds.get(k, 0) + 1
+            except Exception:
+                pass
+        out["symbols"] = kinds
+        out["functions"] = kinds.get("function", 0) + kinds.get("method", 0) + kinds.get("subroutine", 0)
+        out["classes"] = kinds.get("class", 0) + kinds.get("struct", 0) + kinds.get("interface", 0)
+        out["modules"] = kinds.get("module", 0) + kinds.get("namespace", 0) + kinds.get("package", 0)
+        return out
+    except subprocess.TimeoutExpired:
+        return {"error": "analisi in timeout"}
+    except Exception as e:
+        return {"error": str(e)[:200]}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def gitlab_readme(project_path, fname=None):
+    """Recupera il README (o un file .md specifico) di un progetto e lo rende in HTML via l'API
+    /markdown di GitLab. `fname` (opzionale, path repo-relative) permette al viewer di aprire in-place
+    gli altri .md linkati dal README, invece di navigare fuori (schermata bianca)."""
+    tok = _gitlab_token()
+    if not tok:
+        return {"error": "token GitLab non configurato"}
+    enc = urllib.parse.quote(project_path, safe="")
+    base = "https://%s/api/v4/projects/%s" % (GITLAB_URL, enc)
+    hdr = {"PRIVATE-TOKEN": tok}
+    raw = None
+    if fname:
+        # normalizza il path repo-relative e blocca il traversal fuori dal repo
+        clean = os.path.normpath(fname.lstrip("/")).replace("\\", "/")
+        if clean.startswith("..") or clean in (".", ""):
+            return {"error": "percorso file non valido"}
+        try:
+            u2 = base + "/repository/files/" + urllib.parse.quote(clean, safe="") + "/raw"
+            raw = urllib.request.urlopen(urllib.request.Request(u2, headers=hdr), timeout=15).read().decode("utf-8", "ignore")
+            fname = clean
+        except Exception:
+            return {"error": "file «%s» non trovato nel progetto" % clean}
+    else:
+        for cand in ("README.md", "readme.md", "README", "Readme.md", "docs/README.md"):
+            try:
+                u2 = base + "/repository/files/" + urllib.parse.quote(cand, safe="") + "/raw"
+                raw = urllib.request.urlopen(urllib.request.Request(u2, headers=hdr), timeout=15).read().decode("utf-8", "ignore")
+                fname = cand
+                break
+            except Exception:
+                continue
+    if raw is None:
+        return {"error": "README non trovato nel progetto"}
+    html = None
+    try:
+        body = json.dumps({"text": raw, "gfm": True}).encode()
+        req = urllib.request.Request("https://%s/api/v4/markdown" % GITLAB_URL, data=body,
+                                     headers=dict(hdr, **{"Content-Type": "application/json"}))
+        html = json.loads(urllib.request.urlopen(req, timeout=15).read()).get("html")
+    except Exception:
+        html = None
+    return {"project": project_path, "file": fname, "html": html, "raw": None if html else raw}
+
+
+def _nis2_notes(sev, risky):
+    """Note di conformità NIS2 in italiano a partire dal conteggio severità e licenze a rischio."""
+    n = []
+    if sev.get("CRITICAL"):
+        n.append("%d vulnerabilità CRITICHE: remediation prioritaria (NIS2 art. 21 — gestione delle vulnerabilità)." % sev["CRITICAL"])
+    if sev.get("HIGH"):
+        n.append("%d vulnerabilità ALTE: da pianificare con SLA definito." % sev["HIGH"])
+    if not sev.get("CRITICAL") and not sev.get("HIGH"):
+        n.append("Nessuna vulnerabilità critica o alta nota: postura di sicurezza adeguata.")
+    if risky:
+        n.append("Licenze da verificare (copyleft forte / ignote): %s." % ", ".join(risky[:6]))
+    n.append("SBOM CycloneDX disponibile: requisito di supply-chain (NIS2 art. 21 §2 lett. d/e).")
+    return n
+
+
+def _summarize_sbom(project_path, data, cyclonedx):
+    """Riduce l'output JSON di Trivy a un riepilogo: componenti, CVE per severità, licenze, verdetto NIS2."""
+    sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
+    vulns, pkgs, licenses = [], set(), {}
+    for res in (data.get("Results") or []):
+        for v in (res.get("Vulnerabilities") or []):
+            s = (v.get("Severity") or "UNKNOWN").upper()
+            sev[s] = sev.get(s, 0) + 1
+            vulns.append({
+                "id": v.get("VulnerabilityID"),
+                "pkg": v.get("PkgName"),
+                "installed": v.get("InstalledVersion"),
+                "fixed": v.get("FixedVersion") or "",
+                "severity": s,
+                "title": (v.get("Title") or v.get("Description") or "")[:160],
+            })
+        for pk in (res.get("Packages") or []):
+            nm = pk.get("Name")
+            if nm:
+                pkgs.add((nm, pk.get("Version") or ""))
+        for lic in (res.get("Licenses") or []):
+            nm = lic.get("Name") or "sconosciuta"
+            licenses[nm] = licenses.get(nm, 0) + 1
+    order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "UNKNOWN": 4}
+    vulns.sort(key=lambda x: order.get(x["severity"], 5))
+    total = sum(sev.values())
+    if sev["CRITICAL"] or sev["HIGH"]:
+        verdict, vcolor = "Azione richiesta", "bad"
+    elif sev["MEDIUM"]:
+        verdict, vcolor = "Attenzione", "warn"
+    else:
+        verdict, vcolor = "Conforme", "ok"
+    risky = [l for l in licenses if any(x in l.upper() for x in ("GPL", "AGPL", "SSPL", "UNKNOWN", "SCONOSCIUTA"))]
+    return {
+        "project": project_path, "ts": int(time.time()),
+        "components": len(pkgs), "cve_total": total, "severity": sev,
+        "vulns": vulns[:100],
+        "licenses": sorted([{"name": k, "count": v} for k, v in licenses.items()], key=lambda x: -x["count"])[:40],
+        "risky_licenses": risky[:20],
+        "nis2": {"verdict": verdict, "color": vcolor, "notes": _nis2_notes(sev, risky)},
+        "cyclonedx": cyclonedx,
+    }
+
+
+def sbom_project(project_path):
+    """Clona shallow un progetto e genera SBOM + analisi vulnerabilità/licenze con Trivy.
+    Ritorna il riepilogo (componenti/CVE/licenze/verdetto NIS2) + il documento CycloneDX per l'export."""
+    tok = _gitlab_token()
+    if not tok:
+        return {"error": "token GitLab non configurato (metti il PAT in /opt/gp-monitor/ssh/gitlab_token)"}
+    if not re.match(r"^[A-Za-z0-9._/-]{1,120}$", project_path):
+        return {"error": "path progetto non valido"}
+    if not shutil.which("trivy"):
+        return {"error": "trivy non presente nell'immagine (ricostruisci il container)"}
+    url = "https://root:%s@%s/%s.git" % (tok, GITLAB_URL, project_path)
+    tmp = tempfile.mkdtemp(prefix="gpmon-sbom-")
+    cache = os.environ.get("TRIVY_CACHE_DIR", "/app/data/trivy-cache")
+    env = dict(os.environ, TRIVY_CACHE_DIR=cache, TRIVY_NO_PROGRESS="1", GIT_TERMINAL_PROMPT="0")
+    try:
+        p = subprocess.run(["git", "-c", "pack.threads=1", "-c", "core.compression=0",
+                            "clone", "--depth", "1", "--single-branch", "--quiet", url, tmp],
+                           capture_output=True, text=True, timeout=300, env=env)
+        if p.returncode != 0:
+            return {"error": "clone fallito: " + (p.stderr or "").strip()[:200]}
+        # 1) scan vulnerabilità + licenze (JSON dettagliato; Trivy aggiorna il DB CVE via internet)
+        r = subprocess.run(["trivy", "fs", "--scanners", "vuln,license", "--format", "json",
+                            "--quiet", "--timeout", "8m", tmp],
+                           capture_output=True, text=True, timeout=600, env=env)
+        if r.returncode != 0 and not (r.stdout or "").strip():
+            return {"error": "trivy fallito: " + (r.stderr or "").strip()[:200]}
+        data = json.loads(r.stdout or "{}")
+        # 2) documento SBOM CycloneDX (esportabile per la supply-chain)
+        cyc = None
+        try:
+            rc = subprocess.run(["trivy", "fs", "--format", "cyclonedx", "--quiet", "--timeout", "6m", tmp],
+                                capture_output=True, text=True, timeout=480, env=env)
+            if (rc.stdout or "").strip():
+                cyc = rc.stdout
+        except Exception:
+            cyc = None
+        return _summarize_sbom(project_path, data, cyc)
+    except subprocess.TimeoutExpired:
+        return {"error": "scansione in timeout"}
+    except Exception as e:
+        return {"error": str(e)[:200]}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def public_iface(nets):
     for n in nets:
         if n["iface"] == "eth0":
@@ -623,12 +984,18 @@ def persist(name, data):
     flows = data.get("flows") or {}
     listening = sec.get("listening") or []
     r = data["rates"]
+    sysh = data.get("system") or {}
+    load = sysh.get("load") or None
+    load_pc = (load[0] / data["cpus"]) if (load and data.get("cpus")) else None
+    fu = sysh.get("failed_units")
+    upg = (data.get("packages") or {}).get("upgradable")
     with db() as c:
         c.execute(
             "INSERT INTO metrics (host,ts,mem_used,mem_total,disk_pct,net_rx_rate,"
             "net_tx_rate,fw_drop_rate,estab,ssh_failed_1h,f2b_banned,cont_running,cont_total,"
-            "dock_cpu,dock_mem,ssh_invalid_1h,f2b_total_failed,in_peers,out_peers,listening_count) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "dock_cpu,dock_mem,ssh_invalid_1h,f2b_total_failed,in_peers,out_peers,listening_count,"
+            "uptime_s,load_pc,reboot_req,failed_units,logind_err_1h,oom_1h,upgradable) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (name, data["ts"], data["ram"]["used"], data["ram"]["total"],
              (root["use_pct"] if root else None),
              r["net_rx_rate"], r["net_tx_rate"], r["fw_drop_rate"],
@@ -636,13 +1003,59 @@ def persist(name, data):
              sec.get("ssh_failed_1h"), sec.get("f2b_banned"),
              running, total, dock_cpu, dock_mem,
              sec.get("ssh_invalid_1h"), sec.get("f2b_total_failed"),
-             flows.get("in_peers"), flows.get("out_peers"), len(listening)),
+             flows.get("in_peers"), flows.get("out_peers"), len(listening),
+             sysh.get("uptime_s"), load_pc,
+             (None if sysh.get("reboot_required") is None else int(bool(sysh["reboot_required"]))),
+             (len(fu) if isinstance(fu, list) else None),
+             sysh.get("logind_errors_1h"), sysh.get("oom_kills_1h"),
+             (len(upg) if isinstance(upg, list) else None)),
         )
+        # storico per-mount: una riga per ogni filesystem mostrato nelle card,
+        # usando la stessa fonte dati (data["disk"] prodotta dalla sonda).
+        if disks:
+            c.executemany(
+                "INSERT INTO disk_mounts (host,ts,mount,fstype,used_bytes,total_bytes,pct) "
+                "VALUES (?,?,?,?,?,?,?)",
+                [(name, data["ts"], d.get("target"), d.get("fstype"),
+                  d.get("used"), d.get("size"), d.get("use_pct"))
+                 for d in disks if d.get("target")],
+            )
         cutoff = int(time.time()) - RETENTION_H * 3600
         c.execute("DELETE FROM metrics WHERE ts < ?", (cutoff,))
+        # retention per-mount coerente con le metriche (stesso cutoff RETENTION_H)
+        c.execute("DELETE FROM disk_mounts WHERE ts < ?", (cutoff,))
         # retention eventi security (coerente con metriche)
         sec_cutoff = int(time.time()) - SECURITY_RETENTION_H * 3600
         c.execute("DELETE FROM security_events WHERE ts < ?", (sec_cutoff,))
+
+
+_poll_up = {}   # name -> esito dell'ultimo poll (per contare le interruzioni)
+
+
+def local_day(ts=None):
+    return datetime.fromtimestamp(ts if ts is not None else time.time(), LOCAL_TZ).strftime("%Y-%m-%d")
+
+
+def _day_bounds(day):
+    d = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=LOCAL_TZ)
+    start = int(d.timestamp())
+    return start, int((d + timedelta(days=1)).timestamp())
+
+
+def record_poll(name, ok):
+    """Conta poll riusciti/falliti per host e giorno: base della disponibilita' %.
+    Un'interruzione (outage) e' il passaggio da raggiungibile a non raggiungibile."""
+    prev = _poll_up.get(name)
+    _poll_up[name] = ok
+    outage = 1 if (prev is True and not ok) else 0
+    try:
+        with db() as c:
+            c.execute("INSERT INTO poll_stats (host,day,ok,fail,outages) VALUES (?,?,?,?,?) "
+                      "ON CONFLICT(host,day) DO UPDATE SET ok=ok+excluded.ok, fail=fail+excluded.fail, "
+                      "outages=outages+excluded.outages",
+                      (name, local_day(), 1 if ok else 0, 0 if ok else 1, outage))
+    except Exception as e:
+        print(f"[poll_stats] {name}: {e}", flush=True)
 
 
 def _poll_host(name, target):
@@ -653,7 +1066,9 @@ def _poll_host(name, target):
     except Exception as e:
         with _lock:
             _latest[name] = {"name": name, "error": str(e), "ts": int(time.time())}
+        record_poll(name, False)
         return
+    record_poll(name, True)
     # 2) pubblica SUBITO il dato buono (RAM/disco/rete/docker visibili)
     with _lock:
         _latest[name] = data
@@ -1076,12 +1491,13 @@ def _pkg_for_product(product):
     """Mappa un prodotto/servizio (da nmap) al pacchetto APT o a una dipendenza
     applicativa. Ritorna (pkg|None, kind) con kind in apt|app|manual."""
     plow = (product or "").lower().replace(" ", "").replace("/", "")
-    for key in _APP_HINT:
-        if key in plow:
-            return None, "app"
+    # APT prima di _APP_HINT: "gin" (Go Gin) e sottostringa di "n-gin-x" -> nginx e server APT
     for key, pk in _APT_PKG:
         if key in plow:
             return pk, "apt"
+    for key in _APP_HINT:
+        if key in plow:
+            return None, "app"
     return None, "manual"
 
 
@@ -1231,7 +1647,8 @@ def scan_summary(result, host=None):
             continue
         pkg, _kind = _pkg_for_product(p.get("product") or p.get("service"))
         bp = _backport_status(host, pkg) if aware else None
-        _acc(patched if bp == "patched" else seen, vulns)
+        confirmed = (bp == "update_available") if aware else True
+        _acc(seen if confirmed else patched, vulns)
     vals = list(seen.values())
     return {
         "cve": len(vals),
@@ -1243,6 +1660,29 @@ def scan_summary(result, host=None):
         "open_ports": len(result.get("ports", [])),
         "up": bool(result.get("up")),
     }
+
+
+def annotate_backport(result, host=None):
+    """Marca ogni vuln del risultato con `patched: bool` usando i dati 'packages'
+    dell'host (backport-aware) MENTRE sono disponibili in memoria. Persistendo il
+    flag nel JSON dello scan, anche i consumatori SENZA accesso a `_latest`
+    (es. il report via cron `email-report.py`) possono ignorare i CVE già chiusi
+    dai backport della distro. Marca anche `result['backport_aware']` a livello scan.
+    Mutazione in-place; ritorna il result."""
+    if not result:
+        return result
+    aware = bool(host and _host_packages(host))
+    result["backport_aware"] = aware
+    for p in result.get("ports", []):
+        vulns = p.get("vulns") or []
+        if not vulns:
+            continue
+        pkg, _kind = _pkg_for_product(p.get("product") or p.get("service"))
+        bp = _backport_status(host, pkg) if aware else None
+        patched = aware and (bp != "update_available")
+        for v in vulns:
+            v["patched"] = patched
+    return result
 
 
 def parse_nmap_xml(xml_text):
@@ -1331,6 +1771,7 @@ def do_scan(host, target):
     start = time.time()
     try:
         result = run_nmap(_target_ip(target))
+        annotate_backport(result, host)  # marca i vuln 'patched' finché _latest[host].packages è disponibile
         save_scan(host, "ok", result, round(time.time() - start, 1))
     except Exception as e:
         save_scan(host, "error", {"error": str(e)[:400]}, round(time.time() - start, 1))
@@ -1558,15 +1999,19 @@ def _security_ports(host):
 
 # ---------------------------------------------------------------- web
 class Handler(BaseHTTPRequestHandler):
+    server_version = "gpmon"
+    sys_version = ""
     def log_message(self, *a):
         pass  # niente rumore su stdout
 
-    def _send(self, code, body, ctype):
+    def _send(self, code, body, ctype, extra=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1581,7 +2026,8 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def _hosts_list(self):
-        return [{"name": n, "target": t} for n, t in HOSTS]
+        return [{"name": n, "target": t, "descr": HOST_DESCR.get(n, ""),
+                 "provider": HOST_PROVIDER.get(n, "")} for n, t in HOSTS]
 
     def _json_cookie(self, code, obj, cookie):
         body = json.dumps(obj).encode("utf-8")
@@ -1633,6 +2079,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/login")
             self.end_headers()
             return
+        if u.path == "/api/ai/overview":
+            return self._json(200, {"kpis": compute_fleet_kpis(), "report": ai_report(),
+                                    "state": dict(_ai_state),
+                                    "ai": {"enabled": AI_ENABLED, "configured": bool(_ai_chat()),
+                                           "model": AI_LLM_MODEL if _ai_chat() else "",
+                                           "hour": AI_HOUR, "tz": str(LOCAL_TZ),
+                                           "agents": fleet_agents.AGENTS}})
+        if u.path == "/api/ai/reports":
+            return self._json(200, {"reports": ai_reports()})
+        if u.path == "/api/ai/report":
+            q = parse_qs(u.query)
+            try:
+                rid = int((q.get("id") or ["0"])[0])
+            except ValueError:
+                rid = 0
+            r = ai_report(rid) if rid else None
+            return self._json(200 if r else 404, r or {"error": "report non trovato"})
         if u.path == "/api/me":
             return self._json(200, dict(user, version=VERSION, build=BUILD_DATE, author=AUTHOR))
         if u.path == "/api/users":
@@ -1649,6 +2112,8 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 payload = {
                     "hosts": [n for n, _ in HOSTS],
+                    "descr": dict(HOST_DESCR),
+                    "provider": dict(HOST_PROVIDER),
                     "interval": INTERVAL,
                     "server_ts": int(time.time()),
                     "data": dict(_latest),
@@ -1685,6 +2150,46 @@ class Handler(BaseHTTPRequestHandler):
             else:     # tutti gli host -> {host: [righe]}
                 out = {n: fetch(n) for n, _ in list(HOSTS)}
                 self._send(200, json.dumps(out), "application/json")
+        elif u.path == "/api/actions":
+            with db() as c:
+                rows = c.execute("SELECT ts,actor,host,action,ok,output FROM actions "
+                                 "ORDER BY id DESC LIMIT 50").fetchall()
+            self._send(200, json.dumps([dict(r) for r in rows]), "application/json")
+        elif u.path == "/api/gitlab/metrics":
+            q = parse_qs(u.query)
+            project = (q.get("project") or [""])[0]
+            with db() as c:
+                row = c.execute("SELECT data,ts FROM project_metrics WHERE project=?", (project,)).fetchone()
+            if row:
+                d = json.loads(row["data"])
+                d["cached_ts"] = row["ts"]
+                self._send(200, json.dumps(d), "application/json")
+            else:
+                self._json(200, {"none": True})
+        elif u.path == "/api/gitlab/readme":
+            q = parse_qs(u.query)
+            self._json(200, gitlab_readme((q.get("project") or [""])[0], (q.get("file") or [""])[0] or None))
+        elif u.path == "/api/gitlab/sbom":
+            q = parse_qs(u.query)
+            project = (q.get("project") or [""])[0]
+            export = (q.get("export") or [""])[0]
+            with db() as c:
+                row = c.execute("SELECT data,ts FROM project_sbom WHERE project=?", (project,)).fetchone()
+            if not row:
+                return self._json(200, {"none": True})
+            d = json.loads(row["data"])
+            if export:
+                cyc = d.get("cyclonedx")
+                if not cyc:
+                    return self._json(404, {"error": "SBOM CycloneDX non disponibile"})
+                fn = "sbom-" + re.sub(r"[^A-Za-z0-9._-]", "_", project) + ".cdx.json"
+                self._send(200, cyc, "application/json",
+                           extra={"Content-Disposition": 'attachment; filename="%s"' % fn})
+            else:
+                d["has_cyclonedx"] = bool(d.get("cyclonedx"))
+                d.pop("cyclonedx", None)          # non rispedire il documento intero nella vista
+                d["cached_ts"] = row["ts"]
+                self._json(200, d)
         elif u.path == "/api/settings":
             self._json(200, {"nmap_enabled": NMAP_ENABLED, "nmap_vuln": NMAP_VULN,
                              "nmap_deep": NMAP_DEEP, "nmap_top_ports": NMAP_TOP_PORTS,
@@ -1906,10 +2411,213 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "nome non valido (1-32 caratteri: lettere, cifre, spazio, . _ -)"})
             if not TARGET_RE.match(target):
                 return self._json(400, {"error": "target non valido: usa utente@host (es. root@100.0.0.1)"})
+            provider = (b.get("provider") or "").strip().lower()
+            if provider and provider not in PROVIDERS:
+                return self._json(400, {"error": "provider non valido (%s)" % ", ".join(sorted(PROVIDERS))})
             with _lock:
                 HOSTS = [(n, t) for n, t in HOSTS if n != name] + [(name, target)]
+                if provider:
+                    HOST_PROVIDER[name] = provider
                 save_hosts()
             return self._json(200, {"ok": True, "hosts": self._hosts_list()})
+
+        if u.path == "/api/hosts/order":
+            b = self._read_json()
+            names = b.get("names") or []
+            if not isinstance(names, list):
+                return self._json(400, {"error": "names deve essere una lista"})
+            with _lock:
+                cur = {n: t for n, t in HOSTS}
+                ordered = [(n, cur[n]) for n in names if n in cur]
+                seen = {n for n, _ in ordered}
+                ordered += [(n, t) for n, t in HOSTS if n not in seen]
+                HOSTS = ordered
+                save_hosts()
+            return self._json(200, {"ok": True, "hosts": self._hosts_list()})
+
+        if u.path == "/api/hosts/descr":
+            b = self._read_json()
+            name = (b.get("name") or "").strip()
+            descr = (b.get("descr") or "").strip()[:200]
+            if not any(n == name for n, _ in HOSTS):
+                return self._json(404, {"error": "server non trovato"})
+            with _lock:
+                if descr:
+                    HOST_DESCR[name] = descr
+                else:
+                    HOST_DESCR.pop(name, None)
+                save_hosts()
+            return self._json(200, {"ok": True, "hosts": self._hosts_list()})
+
+        if u.path == "/api/hosts/provider":
+            b = self._read_json()
+            name = (b.get("name") or "").strip()
+            provider = (b.get("provider") or "").strip().lower()
+            if provider and provider not in PROVIDERS:
+                return self._json(400, {"error": "provider non valido (%s)" % ", ".join(sorted(PROVIDERS))})
+            if not any(n == name for n, _ in HOSTS):
+                return self._json(404, {"error": "server non trovato"})
+            with _lock:
+                if provider:
+                    HOST_PROVIDER[name] = provider
+                else:
+                    HOST_PROVIDER.pop(name, None)
+                save_hosts()
+            return self._json(200, {"ok": True, "hosts": self._hosts_list()})
+
+        if u.path == "/api/action":
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            host = (b.get("host") or "").strip()
+            action = (b.get("action") or "").strip()
+            if not ACTION_RE.match(action):
+                return self._json(400, {"error": "azione non consentita"})
+            target = next((t for n, t in HOSTS if n == host), None)
+            if not target:
+                return self._json(404, {"error": "server non trovato"})
+            try:
+                res = run_action(target, action)
+            except Exception as e:
+                res = {"ok": False, "error": str(e)[:300]}
+            log_action(user["name"], host, action, res.get("ok"), res.get("output") or res.get("error"))
+            return self._json(200, res)
+
+        if u.path == "/api/ai/analyze":
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            if _ai_state["running"]:
+                return self._json(200, {"started": False, "running": True})
+            threading.Thread(target=ai_run, args=("manual",), daemon=True).start()
+            return self._json(200, {"started": True})
+        if u.path == "/api/fleet-op":
+            # BACKUP / SNAPSHOT su più server in un colpo solo (restic+rclone -> Dropbox).
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            op = (b.get("op") or "").strip()
+            if op not in ("backup", "snapshot"):
+                return self._json(400, {"error": "operazione non valida (backup|snapshot)"})
+            known = {n: t for n, t in HOSTS}
+            req = [str(x).strip() for x in (b.get("hosts") or [])]
+            sel = [n for n in req if n in known] if req else list(known.keys())  # vuoto = tutti
+            if not sel:
+                return self._json(400, {"error": "nessun server valido selezionato"})
+            results = []
+            for name in sel:
+                try:
+                    res = run_action(known[name], op)
+                except Exception as e:
+                    res = {"ok": False, "error": str(e)[:300]}
+                log_action(user["name"], name, op, res.get("ok"), res.get("output") or res.get("error"))
+                results.append({"host": name, "ok": bool(res.get("ok")),
+                                "msg": (res.get("output") or res.get("error") or "")[:500]})
+            return self._json(200, {"ok": all(r["ok"] for r in results), "op": op, "results": results})
+
+        if u.path == "/api/backup-history":
+            # STORICO snapshot per host (restic snapshots via canale azioni), in parallelo.
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            known = {n: t for n, t in HOSTS}
+            req = [str(x).strip() for x in (b.get("hosts") or [])]
+            sel = [n for n in req if n in known] if req else list(known.keys())
+
+            def _hist(name):
+                try:
+                    res = run_action(known[name], "backup list", timeout=130)
+                except Exception as e:
+                    res = {"ok": False, "error": str(e)[:200]}
+                snaps = []
+                if res.get("ok"):
+                    try:
+                        snaps = json.loads(res.get("output") or "[]")
+                    except Exception:
+                        snaps = []
+                return {"host": name, "ok": bool(res.get("ok")), "snapshots": snaps,
+                        "error": None if res.get("ok") else (res.get("error") or "")[:200]}
+
+            results = []
+            if sel:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(sel))) as ex:
+                    results = list(ex.map(_hist, sel))
+            return self._json(200, {"results": results})
+
+        if u.path == "/api/backup-forget":
+            # ELIMINA uno snapshot (restic forget --prune) su un host.
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            host = (b.get("host") or "").strip()
+            sid = (b.get("id") or "").strip()
+            known = {n: t for n, t in HOSTS}
+            if host not in known:
+                return self._json(404, {"error": "server non trovato"})
+            if not re.match(r"^[0-9a-fA-F]{6,64}$", sid):
+                return self._json(400, {"error": "id snapshot non valido"})
+            act = "backup forget %s" % sid
+            try:
+                res = run_action(known[host], act, timeout=260)
+            except Exception as e:
+                res = {"ok": False, "error": str(e)[:300]}
+            log_action(user["name"], host, act, res.get("ok"), res.get("output") or res.get("error"))
+            return self._json(200, res)
+
+        if u.path == "/api/backup-cancel":
+            # INTERROMPE un backup/snapshot in corso (SIGTERM: repo resta consistente).
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            known = {n: t for n, t in HOSTS}
+            req = [str(x).strip() for x in (b.get("hosts") or [])]
+            sel = [n for n in req if n in known] if req else list(known.keys())
+            if not sel:
+                return self._json(400, {"error": "nessun server valido selezionato"})
+            results = []
+            for name in sel:
+                try:
+                    res = run_action(known[name], "backup cancel", timeout=40)
+                except Exception as e:
+                    res = {"ok": False, "error": str(e)[:300]}
+                log_action(user["name"], name, "backup cancel", res.get("ok"), res.get("output") or res.get("error"))
+                results.append({"host": name, "ok": bool(res.get("ok")),
+                                "msg": (res.get("output") or res.get("error") or "")[:300]})
+            return self._json(200, {"ok": all(r["ok"] for r in results), "results": results})
+
+        if u.path == "/api/gitlab/analyze":
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            project = (b.get("project") or "").strip()
+            res = analyze_project(project)
+            if "error" not in res:
+                try:
+                    with db() as c:
+                        c.execute("INSERT INTO project_metrics (project,ts,data) VALUES (?,?,?) "
+                                  "ON CONFLICT(project) DO UPDATE SET ts=excluded.ts, data=excluded.data",
+                                  (project, res["ts"], json.dumps(res)))
+                except Exception:
+                    pass
+            return self._json(200, res)
+
+        if u.path == "/api/gitlab/sbom":
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            project = (b.get("project") or "").strip()
+            res = sbom_project(project)
+            if "error" not in res:
+                try:
+                    with db() as c:
+                        c.execute("INSERT INTO project_sbom (project,ts,data) VALUES (?,?,?) "
+                                  "ON CONFLICT(project) DO UPDATE SET ts=excluded.ts, data=excluded.data",
+                                  (project, res["ts"], json.dumps(res)))
+                except Exception:
+                    pass
+                has = bool(res.get("cyclonedx"))
+                res.pop("cyclonedx", None)         # non rispedire il documento intero nella risposta
+                res["has_cyclonedx"] = has
+            return self._json(200, res)
 
         if u.path == "/api/settings":
             global NMAP_VULN, REPORT_EMAIL, NMAP_INTERVAL_H, NMAP_ERROR_RETRY_S
@@ -2005,6 +2713,282 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, "not found", "text/plain")
 
 
+def gitlab_list_projects():
+    """Elenca i path di tutti i progetti GitLab via API (paginata)."""
+    tok = _gitlab_token()
+    if not tok:
+        return []
+    out, page = [], 1
+    while page <= 20:
+        try:
+            u = "https://%s/api/v4/projects?per_page=100&page=%d&simple=true&order_by=id&sort=asc" % (GITLAB_URL, page)
+            req = urllib.request.Request(u, headers={"PRIVATE-TOKEN": tok})
+            data = json.loads(urllib.request.urlopen(req, timeout=25).read())
+        except Exception:
+            break
+        if not data:
+            break
+        out += [p["path_with_namespace"] for p in data if p.get("path_with_namespace")]
+        if len(data) < 100:
+            break
+        page += 1
+    return out
+
+
+def _cached_ts(table, project):
+    try:
+        with db() as c:
+            row = c.execute("SELECT ts FROM %s WHERE project=?" % table, (project,)).fetchone()
+        return row["ts"] if row else 0
+    except Exception:
+        return 0
+
+
+def _store_metrics(project, res):
+    if "error" in res:
+        return
+    try:
+        with db() as c:
+            c.execute("INSERT INTO project_metrics (project,ts,data) VALUES (?,?,?) "
+                      "ON CONFLICT(project) DO UPDATE SET ts=excluded.ts, data=excluded.data",
+                      (project, res["ts"], json.dumps(res)))
+    except Exception:
+        pass
+
+
+def _store_sbom(project, res):
+    if "error" in res:
+        return
+    try:
+        with db() as c:
+            c.execute("INSERT INTO project_sbom (project,ts,data) VALUES (?,?,?) "
+                      "ON CONFLICT(project) DO UPDATE SET ts=excluded.ts, data=excluded.data",
+                      (project, res["ts"], json.dumps(res)))
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- Analisi AI della flotta
+# Pipeline: poll -> metrics/poll_stats (48 h) -> fleet_daily (riepilogo giornaliero per host,
+# FLEET_RETENTION_DAYS) -> KPI (fleet_kpi, deterministici) -> agenti (fleet_agents, LLM opzionale)
+# -> ai_reports. La sonda resta read-only: tutto si calcola qui.
+_ROLLUP_COLS = ("ts", "mem_used", "mem_total", "disk_pct", "ssh_failed_1h", "f2b_banned", "cont_running",
+                "cont_total", "sai", "uptime_s", "load_pc", "reboot_req", "failed_units", "logind_err_1h",
+                "oom_1h", "upgradable")
+_ai_lock = threading.Lock()
+_ai_state = {"running": False, "started": None, "trigger": None, "last_error": None}
+
+
+def rollup_host_day(c, host, day, final=False, polls=None):
+    start, end = _day_bounds(day)
+    rows = [dict(r) for r in c.execute(
+        "SELECT %s FROM metrics WHERE host=? AND ts>=? AND ts<? ORDER BY ts" % ",".join(_ROLLUP_COLS),
+        (host, start, end))]
+    p = polls or c.execute("SELECT ok, fail, outages FROM poll_stats WHERE host=? AND day=?", (host, day)).fetchone()
+    if not rows and not p:
+        return None
+    disks = [(r["mount"], r["mx"]) for r in c.execute(
+        "SELECT mount, MAX(pct) mx FROM disk_mounts WHERE host=? AND ts>=? AND ts<? GROUP BY mount",
+        (host, start, end))]
+    ev = [r["severity"] for r in c.execute(
+        "SELECT severity FROM security_events WHERE host=? AND ts>=? AND ts<?", (host, start, end))]
+    data = fleet_kpi.rollup_day(rows, dict(p) if p else None, disks, ev, INTERVAL)
+    data["day"] = day
+    if polls:
+        data["estimated"] = True
+    c.execute("INSERT OR REPLACE INTO fleet_daily (day,host,ts,final,data) VALUES (?,?,?,?,?)",
+              (day, host, int(time.time()), 1 if final else 0, json.dumps(data)))
+    return data
+
+
+def backfill_history():
+    """Primo avvio: ricostruisce i riepiloghi dei giorni completi ancora presenti nelle
+    metriche grezze (MON_RETENTION_HOURS). Senza poll_stats la disponibilita' e' stimata:
+    campioni dell'host rispetto all'host con piu' campioni quel giorno (riferimento di flotta,
+    cosi' un fermo del collector non pesa sui server)."""
+    now = int(time.time())
+    first = local_day(now - RETENTION_H * 3600 + 86400)
+    today = local_day(now)
+    names = [n for n, _ in list(HOSTS)]
+    day, n = first, 0
+    with db() as c:
+        while day < today:
+            start, end = _day_bounds(day)
+            have = {r["host"] for r in c.execute("SELECT host FROM fleet_daily WHERE day=?", (day,))}
+            todo = [h for h in names if h not in have]
+            if todo:
+                cnt = {r["host"]: r["n"] for r in c.execute(
+                    "SELECT host, COUNT(*) n FROM metrics WHERE ts>=? AND ts<? GROUP BY host", (start, end))}
+                ref = max(cnt.values()) if cnt else 0
+                for h in todo:
+                    if not cnt.get(h):
+                        continue
+                    if c.execute("SELECT 1 FROM poll_stats WHERE host=? AND day=?", (h, day)).fetchone():
+                        rollup_host_day(c, h, day, final=True)
+                    else:
+                        rollup_host_day(c, h, day, final=True,
+                                        polls={"ok": cnt[h], "fail": max(0, ref - cnt[h]), "outages": 0})
+                    n += 1
+            day = local_day(end + 3600)
+    if n:
+        print("[ai] backfill: %d riepiloghi giornalieri ricostruiti dalle metriche" % n, flush=True)
+
+
+def rollup_all():
+    """Aggiorna il riepilogo di oggi (parziale) e chiude quello di ieri finche' le
+    metriche grezze sono ancora disponibili."""
+    now = int(time.time())
+    today, yday = local_day(now), local_day(now - 86400)
+    with db() as c:
+        for name, _t in list(HOSTS):
+            rollup_host_day(c, name, today)
+            r = c.execute("SELECT final FROM fleet_daily WHERE day=? AND host=?", (yday, name)).fetchone()
+            if not r or not r["final"]:
+                rollup_host_day(c, name, yday, final=True)
+        cut = local_day(now - FLEET_RETENTION_DAYS * 86400)
+        c.execute("DELETE FROM fleet_daily WHERE day < ?", (cut,))
+        c.execute("DELETE FROM poll_stats WHERE day < ?", (cut,))
+        c.execute("DELETE FROM ai_reports WHERE day < ?", (cut,))
+
+
+def compute_fleet_kpis():
+    now = int(time.time())
+    since = local_day(now - 31 * 86400)
+    names = [n for n, _ in list(HOSTS)]
+    by_host, series = {n: [] for n in names}, {}
+    with db() as c:
+        for r in c.execute("SELECT day, host, data FROM fleet_daily WHERE day>=? ORDER BY day", (since,)):
+            if r["host"] not in by_host:
+                continue
+            d = json.loads(r["data"])
+            by_host[r["host"]].append(d)
+            series.setdefault(r["day"], []).append(d)
+    hk = {}
+    with _lock:
+        snap = {n: _latest.get(n) or {} for n in names}
+    for n in names:
+        d = snap[n]
+        online = bool(d) and not d.get("error") and now - (d.get("ts") or 0) < max(180, INTERVAL * 10)
+        sc = get_scan(n)
+        ss = scan_summary(sc["result"], n) if sc and sc.get("result") else None
+        k = fleet_kpi.host_kpis(n, by_host[n], d.get("system"), online, ss, now, INTERVAL)
+        k["descr"] = HOST_DESCR.get(n, "")
+        k["provider"] = HOST_PROVIDER.get(n, "")
+        k["probe_v"] = d.get("v")
+        hk[n] = k
+    return {"ts": now, "day": local_day(now), "hosts": [hk[n] for n in names],
+            "fleet": fleet_kpi.fleet_kpis(hk, series)}
+
+
+def _ai_chat():
+    if not AI_ENABLED:
+        return None
+    return fleet_agents.make_chat(AI_LLM_URL, AI_LLM_MODEL, AI_LLM_KEY, AI_LLM_VERIFY_SSL)
+
+
+def ai_run(trigger="manual"):
+    """Analisi completa: rollup -> KPI -> agenti -> report salvato. Una alla volta."""
+    if not _ai_lock.acquire(blocking=False):
+        return False
+    t0 = time.time()
+    _ai_state.update(running=True, started=int(t0), trigger=trigger, last_error=None)
+    try:
+        rollup_all()
+        k = compute_fleet_kpis()
+        chat = _ai_chat()
+        res = fleet_agents.run_agents(k, chat, log=lambda m: print("[ai] " + m[:200], flush=True))
+        status = "ai" if res["ai_ok"] else ("regole" if not chat else "parziale")
+        with db() as c:
+            c.execute("INSERT INTO ai_reports (ts,day,trigger,status,model,duration_ms,kpi_json,result_json) "
+                      "VALUES (?,?,?,?,?,?,?,?)",
+                      (int(time.time()), k["day"], trigger, status, AI_LLM_MODEL if chat else "",
+                       int((time.time() - t0) * 1000), json.dumps(k), json.dumps(res)))
+        print("[ai] analisi %s completata (%s) in %.1fs" % (trigger, status, time.time() - t0), flush=True)
+        return True
+    except Exception as e:
+        _ai_state["last_error"] = str(e)[:200]
+        print("[ai] errore analisi:", str(e)[:300], flush=True)
+        return False
+    finally:
+        _ai_state["running"] = False
+        _ai_lock.release()
+
+
+def _report_meta(r):
+    res = json.loads(r["result_json"] or "{}")
+    kp = json.loads(r["kpi_json"] or "{}") if "kpi_json" in r.keys() else {}
+    co = res.get("coordinator") or {}
+    return {"id": r["id"], "ts": r["ts"], "day": r["day"], "trigger": r["trigger"], "status": r["status"],
+            "model": r["model"], "duration_ms": r["duration_ms"], "titolo": co.get("titolo"),
+            "stato": co.get("stato"), "health": (kp.get("fleet") or {}).get("health")}
+
+
+def ai_report(rid=None):
+    with db() as c:
+        if rid:
+            r = c.execute("SELECT * FROM ai_reports WHERE id=?", (rid,)).fetchone()
+        else:
+            r = c.execute("SELECT * FROM ai_reports ORDER BY ts DESC LIMIT 1").fetchone()
+    if not r:
+        return None
+    out = _report_meta(r)
+    out["result"] = json.loads(r["result_json"] or "{}")
+    out["kpis"] = json.loads(r["kpi_json"] or "{}")
+    return out
+
+
+def ai_reports(limit=60):
+    with db() as c:
+        rows = c.execute("SELECT * FROM ai_reports ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
+    return [_report_meta(r) for r in rows]
+
+
+def ai_loop():
+    """Ogni 5 minuti aggiorna i riepiloghi; una volta al giorno (MON_AI_HOUR, ora locale
+    MON_TZ) esegue l'analisi completa. Restart-safe: controlla se il report di oggi c'e' gia'."""
+    time.sleep(120)
+    try:
+        backfill_history()
+    except Exception as e:
+        print("backfill error:", str(e)[:200], flush=True)
+    while True:
+        try:
+            rollup_all()
+            now = datetime.now(LOCAL_TZ)
+            if now.hour >= AI_HOUR:
+                with db() as c:
+                    done = c.execute("SELECT 1 FROM ai_reports WHERE day=? AND trigger='daily'",
+                                     (local_day(),)).fetchone()
+                if not done:
+                    ai_run("daily")
+        except Exception as e:
+            print("ai_loop error:", str(e)[:200], flush=True)
+        time.sleep(300)
+
+
+def metrics_loop():
+    """Rigenera periodicamente (default giornaliero) metriche codice + SBOM/CVE di ogni progetto.
+    Restart-safe: ricontrolla ogni ora e rielabora solo i progetti piu' vecchi dell'intervallo,
+    scaglionando i clone/scan per non saturare il container. Il pulsante manuale resta indipendente."""
+    if not _gitlab_token():
+        return
+    time.sleep(90)  # lascia completare il boot prima di clonare/scannare
+    while True:
+        try:
+            interval = METRICS_INTERVAL_H * 3600
+            for p in gitlab_list_projects():
+                now = int(time.time())
+                if now - _cached_ts("project_metrics", p) >= interval:
+                    _store_metrics(p, analyze_project(p))
+                    time.sleep(5)
+                if now - _cached_ts("project_sbom", p) >= interval:
+                    _store_sbom(p, sbom_project(p))  # Trivy aggiorna il DB CVE via internet
+                    time.sleep(5)
+        except Exception as e:
+            print("metrics_loop error:", str(e)[:200], flush=True)
+        time.sleep(3600)  # ricontrolla la staleness ogni ora
+
+
 def main():
     init_db()
     load_hosts()
@@ -2014,6 +2998,8 @@ def main():
     t.start()
     if NMAP_ENABLED:
         threading.Thread(target=scan_loop, daemon=True).start()
+    threading.Thread(target=metrics_loop, daemon=True).start()
+    threading.Thread(target=ai_loop, daemon=True).start()
     srv = ThreadingHTTPServer((BIND_HOST, BIND_PORT), Handler)
     print("gp-monitor in ascolto su http://%s:%d — hosts=%s interval=%ds retention=%dh"
           % (BIND_HOST, BIND_PORT, ",".join(n for n, _ in HOSTS), INTERVAL, RETENTION_H), flush=True)

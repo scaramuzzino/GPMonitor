@@ -102,11 +102,13 @@ def disk_col(p):
 
 
 def sec_rag(cs):
+    # Soglia RAG: ROSSO solo con exploit noto (evita il "VA storm" da falsi positivi
+    # di correlazione per versione upstream). Critiche senza exploit -> AMBRA.
     if cs is None:
         return ("n/d", GREY)
-    if cs["expl"] > 0 or cs["crit"] > 0:
+    if cs["expl"] > 0:
         return ("ROSSO", RED)
-    if cs["tot"] > 0:
+    if cs["crit"] > 0 or cs["tot"] > 0:
         return ("AMBRA", AMBER)
     return ("VERDE", GREEN)
 
@@ -116,11 +118,16 @@ def cve_summary(j):
         d = json.loads(j)
     except Exception:
         return None
-    best = {}
+    best = {}; patched = 0
     for p in (d.get("ports") or []):
         for v in (p.get("vulns") or []):
             vid = v.get("id"); cv = v.get("cvss") or 0
             if vid is None:
+                continue
+            # Backport-aware: i CVE marcati 'patched' dallo scan (pacchetto gia' all'ultima
+            # versione disponibile) NON guidano il RAG -> verosimilmente chiusi dai backport.
+            if v.get("patched"):
+                patched += 1
                 continue
             if vid not in best or cv > best[vid][0]:
                 best[vid] = (cv, bool(v.get("exploit")))
@@ -135,7 +142,8 @@ def cve_summary(j):
             continue
         svc = " ".join(x for x in [p.get("service"), p.get("product"), p.get("version")] if x)
         openp.append((f"{p.get('port')}/{p.get('proto')}", svc or "-"))
-    return dict(tot=tot, crit=crit, high=high, expl=expl, top=top, os=osname, openp=openp, ports=len(openp))
+    return dict(tot=tot, crit=crit, high=high, expl=expl, patched=patched,
+                aware=bool(d.get("backport_aware")), top=top, os=osname, openp=openp, ports=len(openp))
 
 
 def th(t):
@@ -148,20 +156,67 @@ def td(t, extra=""):
             f'font-size:13px;color:{INK};{extra}">{t}</td>')
 
 
+def htitle(d):
+    """Intestazione server per il report: usa il TITOLO (descr) come etichetta primaria,
+    con il nome fisico host come sottotitolo. Se descr manca, ripiega sul nome."""
+    name = d["h"]; descr = (d.get("descr") or "").strip()
+    if descr and descr != name:
+        return (f'<b>{esc(descr)}</b>'
+                f'<span style="color:{GREY};font-size:11px;font-weight:normal"> &middot; {esc(name)}</span>')
+    return f'<b>{esc(name)}</b>'
+
+
+
+def ai_section(c):
+    """Sintesi dell'ultima Analisi AI della flotta (tabella ai_reports), se presente."""
+    try:
+        r = c.execute("select ts, status, model, kpi_json, result_json from ai_reports "
+                      "order by ts desc limit 1").fetchone()
+    except sqlite3.OperationalError:
+        return ""
+    if not r or time.time() - r["ts"] > 36 * 3600:
+        return ""
+    res = json.loads(r["result_json"] or "{}"); kp = json.loads(r["kpi_json"] or "{}")
+    co = res.get("coordinator") or {}; f = kp.get("fleet") or {}
+    col = {"ok": GREEN, "attenzione": AMBER, "critico": RED}.get(co.get("stato"), GREY)
+    src = "agenti AI" + (f" ({esc(r['model'])})" if r["model"] else "") if r["status"] == "ai" else "regole"
+    P = [f'<div style="border:1px solid #e3e8ee;border-left:4px solid {col};border-radius:6px;padding:10px 14px;margin:0 0 14px">'
+         f'<div style="font-size:14px;font-weight:bold">Analisi AI flotta &middot; {esc(co.get("titolo") or "")}</div>'
+         f'<div style="font-size:11px;color:{GREY};margin:2px 0 6px">{datetime.fromtimestamp(r["ts"]).strftime("%d/%m %H:%M")} &middot; {src}'
+         f' &middot; salute {f.get("health", "n/d")}/100 &middot; disponibilit&agrave; 30 gg {f.get("availability_30d", "n/d")}%'
+         f' &middot; da aggiornare {f.get("upgradable", 0)} &middot; riavvii pendenti {f.get("reboot_pending", 0)}</div>'
+         f'<div style="font-size:12.5px;line-height:1.5">{esc(co.get("sintesi") or "")}</div>']
+    acts = co.get("azioni") or []
+    if acts:
+        P.append('<ul style="margin:6px 0 0 18px;padding:0;font-size:12px">')
+        for a in acts[:6]:
+            pc = {"alta": RED, "media": AMBER}.get(a.get("priorita"), GREY)
+            P.append(f'<li>{badge(esc(a.get("priorita", "")).upper(), pc)} <b>{esc(a.get("host", ""))}</b> &mdash; {esc(a.get("azione", ""))}</li>')
+        P.append('</ul>')
+    P.append('</div>')
+    return "".join(P)
+
+
 def build():
     c = sqlite3.connect(DB, timeout=15); c.row_factory = sqlite3.Row
-    hosts = [r["name"] for r in c.execute("select name from hosts order by name")] \
-        or [r[0] for r in c.execute("select distinct host from metrics")]
+    try:
+        hrows = c.execute("select name, descr from hosts order by name").fetchall()
+        hosts = [(r["name"], r["descr"]) for r in hrows]
+    except sqlite3.OperationalError:
+        hrows = c.execute("select name from hosts order by name").fetchall()
+        hosts = [(r["name"], None) for r in hrows]
+    if not hosts:
+        hosts = [(r[0], None) for r in c.execute("select distinct host from metrics")]
     now = int(time.time()); since = now - 86400
     data = []
-    for h in hosts:
+    for h, descr in hosts:
         m = c.execute("select * from metrics where host=? order by ts desc limit 1", (h,)).fetchone()
         agg = c.execute("select max(f2b_banned) fb,max(ssh_failed_1h) sf,max(fw_drop_rate) fw,"
                         "sum(ssh_failed_1h) sfs,count(*) n from metrics where host=? and ts>=?",
                         (h, since)).fetchone()
         sc = c.execute("select json,ts from scans where host=? order by ts desc limit 1", (h,)).fetchone()
         cs = cve_summary(sc["json"]) if sc and sc["json"] else None
-        data.append(dict(h=h, m=m, agg=agg, sc=sc, cs=cs, fresh=bool(m and now - m["ts"] < 300)))
+        data.append(dict(h=h, descr=descr, m=m, agg=agg, sc=sc, cs=cs, fresh=bool(m and now - m["ts"] < 300)))
     maxcve = max([d["cs"]["tot"] for d in data if d["cs"]] or [1]) or 1
     maxfw = max([(d["agg"]["fw"] or 0) for d in data] or [1]) or 1
 
@@ -172,6 +227,8 @@ def build():
              f'<div style="font-size:12px;opacity:.8">{datetime.now().strftime("%A %d/%m/%Y &middot; %H:%M")} '
              f'&middot; fonte: gp-monitor (agentless)</div></div>')
     P.append('<div style="border:1px solid #e3e8ee;border-top:0;border-radius:0 0 8px 8px;padding:16px 18px">')
+
+    P.append(ai_section(c))
 
     # ---- Riepilogo con RAG + barre
     P.append('<div style="font-size:14px;font-weight:bold;margin:2px 0 8px">Riepilogo</div>')
@@ -189,7 +246,7 @@ def build():
             disk = ram = "n/d"; dock = "n/d"
         lab, col = sec_rag(d["cs"]); sec = badge(lab, col)
         cve = (f'{d["cs"]["crit"]} / {d["cs"]["expl"]}' if d["cs"] else "n/d")
-        P.append(f'<tr style="background:{bg}">' + td(f'<b>{esc(d["h"])}</b>') + td(st) + td(disk)
+        P.append(f'<tr style="background:{bg}">' + td(f'{htitle(d)}') + td(st) + td(disk)
                  + td(ram) + td(dock) + td(sec) + td(cve) + '</tr>')
     P.append('</table>')
     P.append(f'<div style="font-size:11px;color:{GREY};margin-bottom:14px">Legenda: {badge("VERDE", GREEN)} ok '
@@ -209,12 +266,12 @@ def build():
                 return (n / cs["tot"] * scale) if cs["tot"] else 0
             other = cs["tot"] - cs["crit"] - cs["high"]
             g = stacked([(seg(cs["crit"]), RED), (seg(cs["high"]), AMBER), (seg(other), GREY)], 200)
-            row = (td(f'<b>{esc(d["h"])}</b>') + td(g) + td(str(cs["tot"]))
+            row = (td(f'{htitle(d)}') + td(g) + td(str(cs["tot"]))
                    + td(badge(str(cs["crit"]), RED) if cs["crit"] else "0")
                    + td(badge(str(cs["high"]), AMBER) if cs["high"] else "0")
                    + td(badge(f'⚡{cs["expl"]}', RED) if cs["expl"] else "0"))
         else:
-            row = td(f'<b>{esc(d["h"])}</b>') + td("nessuna scansione") + td("-") + td("-") + td("-") + td("-")
+            row = td(f'{htitle(d)}') + td("nessuna scansione") + td("-") + td("-") + td("-") + td("-")
         P.append(f'<tr style="background:{bg}">' + row + '</tr>')
     P.append('</table>')
     P.append(f'<div style="font-size:11px;color:{GREY};margin:4px 0 14px">Rosso=critiche (CVSS&ge;9) '
@@ -231,22 +288,31 @@ def build():
         bg = "#ffffff" if i % 2 == 0 else "#f6f8fa"; a = d["agg"]
         fb = a["fb"] or 0; sf = a["sf"] or 0; fw = a["fw"] or 0
         ssh_cell = badge("0 ✓", GREEN) if sf == 0 else badge(str(sf), RED if sf >= 10 else AMBER)
+        # "Intensita' scan" = volume di RUMORE esterno gia' droppato (barra a scala relativa
+        # alla flotta: piena = host piu' rumoroso). Il colore NON e' un allarme sul volume:
+        # e' BLU (informativo) perche' e' solo rumore di fondo bloccato; vira al ROSSO solo se
+        # gli scan PENETRANO davvero (SSH arrivati a sshd > 0). Il traffico dalla rete privata/
+        # VPN e i servizi legittimi sono accettati dal firewall -> non contano qui.
         ratio = (fw / maxfw) if maxfw else 0
-        inten = bar(ratio * 100, RED if ratio > 0.66 else AMBER if ratio > 0.33 else GREEN, 150)
+        inten = bar(ratio * 100, RED if sf > 0 else BLUE, 150)
         verdict = badge("DIFESO", GREEN) if sf == 0 else badge("DA VERIFICARE", AMBER if sf < 10 else RED)
-        P.append(f'<tr style="background:{bg}">' + td(f'<b>{esc(d["h"])}</b>') + td(ssh_cell)
+        P.append(f'<tr style="background:{bg}">' + td(f'{htitle(d)}') + td(ssh_cell)
                  + td(f"{fw:.0f}/min") + td(badge(str(fb), BLUE) if fb else "0") + td(inten) + td(verdict) + '</tr>')
     P.append('</table>')
     P.append(f'<div style="font-size:11px;color:{GREY};margin:4px 0 14px">'
              '<b>SSH arrivati a sshd</b> = tentativi che hanno <i>raggiunto</i> il servizio (minaccia reale); '
              'a 0 = il firewall li ferma prima. <b>Scan bloccati</b> = scansioni droppate <i>prima</i> dei '
              'servizi (rumore di fondo, normale su ogni IP pubblico). <b>IP bannati</b> = scanner aggressivi '
-             'messi al bando in automatico da fail2ban (whitelist su rete privata/VPN/Docker/admin).</div>')
+             'messi al bando in automatico da fail2ban (whitelist su rete privata/VPN/Docker/admin). '
+             '<b>Intensita&#39; scan</b> = solo <i>volume</i> di rumore esterno gia&#39; bloccato (barra relativa: '
+             'la piu&#39; lunga = host piu&#39; scansionato). Colore <b>blu</b> = informativo, non un allarme: vira al '
+             '<b>rosso</b> solo se gli scan penetrano (SSH arrivati &gt; 0). Il traffico da rete privata/VPN e i '
+             'servizi legittimi sono accettati dal firewall e <b>non</b> sono conteggiati qui.</div>')
 
     # ---- Dettaglio porte/servizi + top CVE per server
     for d in data:
         cs = d["cs"]
-        P.append(f'<div style="font-size:13px;font-weight:bold;margin:14px 0 6px">{esc(d["h"])} &middot; dettaglio</div>')
+        P.append(f'<div style="font-size:13px;font-weight:bold;margin:14px 0 6px">{htitle(d)} &middot; dettaglio</div>')
         if cs:
             P.append(f'<div style="font-size:12px;color:{INK};margin-bottom:6px">OS: <b>{esc(cs["os"])}</b> '
                      f'&middot; porte aperte: <b>{cs["ports"]}</b></div>')
