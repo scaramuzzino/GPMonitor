@@ -1648,7 +1648,9 @@ def scan_summary(result, host=None):
             continue
         pkg, _kind = _pkg_for_product(p.get("product") or p.get("service"))
         bp = _backport_status(host, pkg) if aware else None
-        confirmed = (bp == "update_available") if aware else True
+        # solo "patched" (pacchetto host all'ultima versione) declassa le CVE: un servizio
+        # non verificabile (es. nginx dentro un container) resta nel conteggio
+        confirmed = bp != "patched"
         _acc(seen if confirmed else patched, vulns)
     vals = list(seen.values())
     return {
