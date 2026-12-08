@@ -4066,6 +4066,21 @@ document.getElementById("aiRunBtn").onclick=async()=>{
 refreshAi();
 setInterval(()=>{ if(!(AI&&AI.state&&AI.state.running)) refreshAi(); }, 60000);
 
+// riga inferiore allineata al bordo destro dell'ultima card (Aggiungi server)
+function syncDuoWidth(){
+  const cards=document.getElementById("cards"), duo=document.querySelector(".duo");
+  if(!cards||!duo) return;
+  const last=cards.lastElementChild;
+  if(!last || cards.scrollWidth>cards.clientWidth+2 || window.innerWidth<=1100){ duo.style.maxWidth=""; return; }
+  const cr=cards.getBoundingClientRect(), w=last.getBoundingClientRect().right-cr.left;
+  duo.style.maxWidth="";
+  const dr=duo.getBoundingClientRect(), k=dr.width?duo.offsetWidth/dr.width:1;  // rect zoomati -> px CSS
+  if(w>0 && w>=cr.width*0.6) duo.style.maxWidth=Math.round(w*k)+"px";
+}
+new MutationObserver(syncDuoWidth).observe(document.getElementById("cards"),{childList:true});
+new ResizeObserver(syncDuoWidth).observe(document.getElementById("cards"));
+window.addEventListener("resize",syncDuoWidth);
+
 loadMe();
 refresh();
 setInterval(refresh, REFRESH);
