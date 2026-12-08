@@ -340,6 +340,14 @@
   .snk .nsub{fill:var(--mut);font-size:9.5px}
   .snk .plab{fill:var(--fg);font-size:10.5px;font-weight:600}
   .snk .col-cap{fill:var(--mut);font-size:10px;text-transform:uppercase;letter-spacing:.05em}
+  .snk .fl{fill:none;stroke-linecap:round;stroke-dasharray:3 14;opacity:.95;animation:flowmv linear infinite}
+  @keyframes flowmv{to{stroke-dashoffset:-34}}
+  @media (prefers-reduced-motion:reduce){.snk .fl{animation:none}}
+  .flowdash .mhead{flex-wrap:wrap}
+  .flowdash .flowbody{flex:1;overflow:auto;padding:16px 22px}
+  .flowdash .snk .nlab{font-size:13px} .flowdash .snk .nsub{font-size:11px}
+  .flowdash .snk .plab{font-size:12.5px} .flowdash .snk .col-cap{font-size:12px}
+  .tbtn.flowopen{color:var(--accent)}
   .snk-empty{color:var(--mut);font-size:12.5px;padding:14px 2px}
 
   /* ---- docker: overview stile Grafana (stat + gauge) ---- */
@@ -782,16 +790,65 @@
   .aibtn{background:#0d1117;border:1px solid var(--line);color:var(--mut);border-radius:20px;font-size:11px;padding:2px 10px;cursor:pointer;white-space:nowrap}
   .aibtn:hover{border-color:var(--accent);color:var(--fg)}
   .aibtn[disabled]{opacity:.5;cursor:default}
-  .aikpis{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px}
+  .aikpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:14px}
+  .aitabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;flex-wrap:wrap}
+  .aitab{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);font-size:14px;font-weight:600;padding:6px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+  .aitab:hover{color:var(--fg)} .aitab.on{color:var(--fg);border-bottom-color:#a371f7}
+  .aitab.tg2{margin-left:auto;font-size:12px;border:1px solid var(--line);border-radius:20px;padding:3px 12px;margin-bottom:4px}
+  .aitab.tg2.on{border-color:#a371f7;color:#d2a8ff}
+  .aisubt{display:flex;gap:4px;flex-wrap:wrap;margin:-4px 0 12px}
+  .aisubt .aitab{font-size:13px;border:1px solid var(--line);border-radius:20px;padding:4px 12px}
+  .aisubt .aitab.on{border-color:#a371f7;background:#1c1530}
+  .aibody{flex:1;min-height:0;overflow:auto;font-size:14px;padding-right:4px}
+  .aimut{color:var(--mut);font-size:12px;font-weight:400}
+  .aih{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:12px 0 6px;font-weight:600}
+  .aisyn{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px}
+  @media(max-width:1500px){.aisyn{grid-template-columns:minmax(0,1fr)}}
+  .aibrief .bt,.aiagd .bt{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .aipost{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .aipost .aih{margin-top:0}
+  .hmtbl{width:100%;border-collapse:separate;border-spacing:3px;font-size:13px}
+  .hmtbl th{font-size:10.5px;color:var(--mut);font-weight:600;text-transform:uppercase}
+  .hmtbl td.hn{font-weight:700;white-space:nowrap;padding-right:6px}
+  .hmtbl td.hm{text-align:center;border-radius:5px;padding:6px 0;font-weight:800;font-variant-numeric:tabular-nums}
+  .hm.green{background:rgba(63,185,80,.22);color:#56d364} .hm.amber{background:rgba(210,153,34,.25);color:#e3b341}
+  .hm.red{background:rgba(248,81,73,.28);color:#ff7b72} .hm.grey{background:#161b22;color:var(--mut)}
+  .hmtbl tr.clk{cursor:pointer} .hmtbl tr.clk:hover td.hn{color:var(--accent)}
+  .agstrip{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:13px}
+  .agstrip span.clk{display:inline-flex;align-items:center;gap:6px;cursor:pointer} .agstrip span.clk:hover{color:var(--accent)}
+  .aiagd{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px}
+  @media(max-width:1500px){.aiagd{grid-template-columns:minmax(0,1fr)}}
+  .aiagd .txt{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+  .aiagd .txt b{font-size:16px} .aiagd p{font-size:14.5px;line-height:1.55;margin:8px 0}
+  .aiagd ul{margin:4px 0 4px 18px;padding:0;font-size:13.5px;line-height:1.55}
+  .aiagd .gr{display:flex;flex-direction:column;gap:10px}
+  .aigrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:12px}
+  .aichart{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:8px 10px;position:relative}
+  .aichart .ch-h{display:flex;align-items:baseline;gap:8px;font-size:13px;margin-bottom:4px}
+  .aichart .ch-h span{margin-left:auto;font-weight:800;font-size:15px;font-variant-numeric:tabular-nums}
+  .aichart svg{display:block;width:100%;height:auto}
+  .aichart .gl{stroke:#21262d;stroke-width:1} .aichart .ax{fill:var(--mut);font-size:10.5px}
+  .aichart .ch-f{position:absolute;right:10px;bottom:4px;font-size:10px;color:#d2a8ff}
+  .hb{display:grid;grid-template-columns:90px 1fr 56px;align-items:center;gap:8px;font-size:12.5px;margin:4px 0}
+  .hb div{height:9px;background:#21262d;border-radius:5px;overflow:hidden} .hb i{display:block;height:100%;border-radius:5px}
+  .hb b{text-align:right;font-variant-numeric:tabular-nums}
+  .aitbl.big{font-size:13.5px} .aitbl.big th{font-size:11px} .aitbl.big td{padding:7px 8px}
+  .ailog{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:#0b0e13;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .ailog .ll{display:grid;grid-template-columns:100px 82px 52px 150px minmax(0,1fr);gap:8px;padding:3px 0;border-bottom:1px solid #161b22}
+  .ailog .t{color:var(--mut)} .ailog .hn{color:var(--accent);font-weight:700} .ailog .sr{color:#d2a8ff}
+  .ailog .lv{font-weight:800} .ailog .err .lv{color:var(--bad)} .ailog .warn .lv{color:var(--warn)} .ailog .info .lv{color:var(--mut)}
+  .ailog .m{white-space:pre-wrap;word-break:break-word}
   @media(max-width:560px){.aikpis{grid-template-columns:repeat(3,1fr)}}
   .aikpis .seckpi-tile{padding:9px 4px 7px}
-  .aikpis .seckpi-tile .v{font-size:24px}
+  .aikpis .seckpi-tile .v{font-size:28px}
+  .aikpis .seckpi-tile .l{font-size:11.5px}
+  .aikpis .seckpi-tile .sub{font-size:11px!important}
   .aikpis .seckpi-tile .sub{font-size:9.5px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .aibrief{background:#0d1117;border:1px solid var(--line);border-left:3px solid var(--kc,#6e7681);border-radius:8px;padding:9px 12px;margin-bottom:10px;cursor:pointer}
   .aibrief:hover{border-color:var(--accent)}
-  .aibrief b{font-size:14.5px} .aibrief p{margin:5px 0 8px;font-size:13.5px;line-height:1.45;color:#c9d1d9}
+  .aibrief{cursor:default!important;padding:12px 14px!important} .aibrief b{font-size:16px} .aibrief p{margin:8px 0 6px;font-size:14.5px;line-height:1.55!important;line-height:1.45;color:#c9d1d9}
   .aiacts{display:flex;flex-direction:column;gap:3px}
-  .aiact{font-size:12.5px;display:flex;gap:6px;align-items:baseline;line-height:1.35}
+  .aiact{font-size:13.5px;padding:2px 0;display:flex;gap:6px;align-items:baseline;line-height:1.35}
   .aiact .h{color:var(--accent);font-weight:600;white-space:nowrap}
   .prio{font-size:9px;font-weight:800;text-transform:uppercase;border-radius:10px;padding:0 6px;letter-spacing:.03em;white-space:nowrap}
   .prio.alta{background:rgba(248,81,73,.18);color:var(--bad)} .prio.media{background:rgba(210,153,34,.18);color:var(--warn)}
@@ -953,7 +1010,7 @@
   <div class="netpanel">
     <div class="nettabs" id="netTabs">
       <button type="button" class="tbtn active" data-pane="sec">Sicurezza</button>
-      <button type="button" class="tbtn" data-pane="flow">Flussi di rete</button>
+      <button type="button" class="tbtn flowopen" data-pane="flow" title="Apri i flussi di rete a schermo grande">Flussi di rete ⤢</button>
       <span class="livedot" style="margin-left:auto">REALTIME</span>
     </div>
 
@@ -974,15 +1031,6 @@
       </div>
     </section>
 
-    <!-- TAB: Flussi di rete (chi comunica con chi, su quali porte) -->
-    <section class="netpane" data-pane="flow" hidden>
-      <div class="flowbar" style="margin-left:0;margin-bottom:12px">
-        <span class="flowhint">server (multi):</span>
-        <div class="flowtabs" id="flowHosts"></div>
-        <div class="toggles" id="flowDir"></div>
-      </div>
-      <div class="snk" id="flowSnk"></div>
-    </section>
   </div>
   </div>
   <!-- Analisi AI della flotta: KPI giornalieri + agenti (colonna larga a destra, a tutta altezza) -->
@@ -992,18 +1040,30 @@
         <span class="t"><i>✦</i> Analisi AI flotta</span>
         <span class="s" id="aiSub"></span>
         <span style="margin-left:auto"></span>
-        <button type="button" class="aibtn" id="aiHistBtn" title="Dettaglio per server, trend e storico dei report">dettagli</button>
         <a class="aibtn" id="aiPdfBtn" href="/api/ai/export?fmt=pdf" title="Scarica l'ultimo report in PDF" style="text-decoration:none">⬇ PDF</a>
         <a class="aibtn" id="aiMdBtn" href="/api/ai/export?fmt=md" title="Scarica l'ultimo report in Markdown" style="text-decoration:none">⬇ MD</a>
         <button type="button" class="aibtn" id="aiRunBtn" style="display:none" title="Esegui ora l'analisi completa (agenti AI)">↻ analizza</button>
       </div>
-      <div class="aikpis" id="aiKpis"></div>
-      <div id="aiBrief"></div>
-      <div class="aiagents" id="aiAgents"></div>
+      <div class="aitabs" id="aiTabs"></div>
+      <div class="aibody" id="aiTabBody"></div>
     </div>
   </div>
   </div>
 
+</div>
+
+<!-- modale Flussi di rete (grande, centrale, animato) -->
+<div class="ovl" id="flowOvl">
+  <div class="modal dockdash flowdash">
+    <div class="mhead"><b>🔀 Flussi di rete</b><span class="dsub">chi comunica con chi e su quali porte · live, velocità del flusso ∝ connessioni</span>
+      <div class="flowbar" style="margin-left:18px">
+        <span class="flowhint">server (multi):</span>
+        <div class="flowtabs" id="flowHosts"></div>
+        <div class="toggles" id="flowDir"></div>
+      </div>
+      <span class="x" id="flowX">✕</span></div>
+    <div class="flowbody"><div class="snk" id="flowSnk"></div></div>
+  </div>
 </div>
 
 <!-- modale dashboard Docker per server (grande, centrale) -->
@@ -1555,7 +1615,8 @@ function drawSankey(box, entries, dirs){
   if(hasIn)  counts.push(din.ips.length, din.ports.length);
   if(hasOut) counts.push(dout.ips.length, dout.ports.length);
   const kmax=Math.max(...counts, 1);
-  const availH=Math.max(160, kmax*30);
+  const fb=box.closest(".flowbody"), fillH=fb?fb.clientHeight-padT-padB-46:0;
+  const availH=Math.max(160, kmax*30, fillH);
   const scale=(availH-(kmax-1)*G)/colTotalMax;
   const H=availH+padT+padB;
 
@@ -1593,13 +1654,15 @@ function drawSankey(box, entries, dirs){
   const ipoutMap={}; ipoutN.forEach((n,i)=>{n.idx=i; ipoutMap[n.key]=n;});
   const portoutMap={}; portoutN.forEach((n,i)=>{n.idx=i; portoutMap[n.key]=n;});
 
-  let ribbons="";
+  let ribbons="", flows="";
   function ribbon(a,b,v,color,lab){
     const L=a.x<b.x?a:b, R=a.x<b.x?b:a;
     const sx=L.x+nodeW, dx=R.x, mx=(sx+dx)/2;
     const sy0=L.outOff, sy1=L.outOff+v*scale; L.outOff=sy1;
     const dy0=R.inOff,  dy1=R.inOff +v*scale; R.inOff=dy1;
     ribbons+=`<path d="M${sx.toFixed(1)},${sy0.toFixed(1)} C${mx.toFixed(1)},${sy0.toFixed(1)} ${mx.toFixed(1)},${dy0.toFixed(1)} ${dx.toFixed(1)},${dy0.toFixed(1)} L${dx.toFixed(1)},${dy1.toFixed(1)} C${mx.toFixed(1)},${dy1.toFixed(1)} ${mx.toFixed(1)},${sy1.toFixed(1)} ${sx.toFixed(1)},${sy1.toFixed(1)} Z" fill="${color}" fill-opacity=".30"><title>${escapeHtml(lab)} · ${v} conn</title></path>`;
+    const cy0=(sy0+sy1)/2, cy1=(dy0+dy1)/2, sw=Math.max(1.2,Math.min(v*scale*0.45,7)), dur=Math.max(0.6,4.5/Math.sqrt(v)).toFixed(2);
+    flows+=`<path class="fl" d="M${sx.toFixed(1)},${cy0.toFixed(1)} C${mx.toFixed(1)},${cy0.toFixed(1)} ${mx.toFixed(1)},${cy1.toFixed(1)} ${dx.toFixed(1)},${cy1.toFixed(1)}" stroke="${color}" stroke-width="${sw.toFixed(1)}" style="animation-duration:${dur}s"/>`;
   }
   function aggr(list, ka, kb){ const m={}; list.forEach(f=>{const k=f[ka]+"|"+f[kb]; m[k]=(m[k]||0)+f.n;});
     return Object.keys(m).map(k=>{const p=k.split("|"); return {[ka]:p[0],[kb]:p[1],n:m[k]};}); }
@@ -1631,7 +1694,7 @@ function drawSankey(box, entries, dirs){
   if(hasIn)  svg+=cap(X.ipin+nodeW/2,"IP remoti (in)")+cap(X.portin+nodeW/2,"porte in");
   if(hasOut) svg+=cap(X.portout+nodeW/2,"porte out")+cap(X.ipout+nodeW/2,"IP remoti (out)");
   svg+=cap(X.srv+nodeW/2, multi?("server ("+srvHosts.length+")"):"server");
-  svg+=ribbons;
+  svg+=ribbons+`<g class="flows">${flows}</g>`;
   ipinN.forEach(n=>{ const cy=n.y0+n.h/2; svg+=rect(n,"#6e7681")+txt(n.x-6,cy-1,"end","nlab",n.label)+txt(n.x-6,cy+10,"end","nsub",n.sub); });
   portinN.forEach(n=>{ svg+=rect(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
   portoutN.forEach(n=>{ svg+=rect(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
@@ -1656,6 +1719,7 @@ function drawSankey(box, entries, dirs){
 }
 
 function renderFlow(){
+  const fo=document.getElementById("flowOvl"); if(fo && !fo.classList.contains("on")) return;
   const hosts=HOSTS.filter(h=>{ const d=LATEST[h]; return d && !d.error && d.flows; });
   const tabsEl=document.getElementById("flowHosts"), dirEl=document.getElementById("flowDir");
   if(!hosts.length){ tabsEl.innerHTML=""; dirEl.innerHTML="";
@@ -2879,12 +2943,17 @@ let _dragArm=false, _dragName=null;
   tabs.addEventListener("click", e=>{
     const b=e.target.closest(".tbtn"); if(!b) return;
     const pane=b.dataset.pane;
+    if(pane==="flow"){ openFlow(); return; }
     tabs.querySelectorAll(".tbtn").forEach(x=>x.classList.toggle("active", x===b));
     document.querySelectorAll(".netpanel .netpane").forEach(p=>{ p.hidden = (p.dataset.pane!==pane); });
     // il Sankey si disegna con clientWidth: da nascosto vale 0 -> ridisegna a tab visibile
-    if(pane==="flow" && typeof renderFlow==="function") renderFlow();
   });
 })();
+function openFlow(){ document.getElementById("flowOvl").classList.add("on"); renderFlow(); }
+function closeFlow(){ document.getElementById("flowOvl").classList.remove("on"); }
+document.getElementById("flowX").onclick=closeFlow;
+document.getElementById("flowOvl").onclick=(e)=>{ if(e.target.id==="flowOvl") closeFlow(); };
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeFlow(); });
 
 // ------------------------------------------------------------ config server
 const ovl=document.getElementById("ovl");
@@ -3784,22 +3853,74 @@ async function refreshAi(){
     if(AI.state&&AI.state.running) aiTimer=setTimeout(refreshAi,4000);
   }catch(e){}
 }
+let AI_TAB="sintesi", AI_AG="stability", AI_LOGSCALE=false, AI_HIST=null, AI_HIST_TS=0;
+const AI_TABS=[["sintesi","Sintesi"],["agenti","Agenti"],["server","Server"],["trend","Trend"],["log","Log"],["storico","Storico"]];
+const AI_SCORE_COLS=[["stability","Stabilità"],["patch","Aggiornamenti"],["security","Sicurezza"],["capacity","Capacità"]];
+function aiActs(list){ return (list||[]).map(a=>`<div class="aiact"><span class="prio ${escapeHtml(a.priorita)}">${escapeHtml(a.priorita)}</span><span class="h">${escapeHtml(a.host)}</span><span>${escapeHtml(a.azione)}</span></div>`).join("")||'<span class="aimut">nessuna azione</span>'; }
+function aiCell(v){ const c=aiRag(v); return `<td class="hm ${c}" title="${v==null?'n/d':v}">${v==null?'—':Math.round(v)}</td>`; }
+// grafico a linee con assi; log=true -> scala logaritmica (log10(v+1)) per vedere picchi e code insieme
+function aiChart(title, days, vals, o){
+  o=o||{}; const W=560,H=170,L=44,R=10,T=10,B=24, n=vals.length;
+  const ok=vals.filter(v=>v!=null);
+  const head=`<div class="ch-h"><b>${escapeHtml(title)}</b><span>${ok.length?aiNum(ok[ok.length-1],o.nd??1,o.unit||""):"—"}</span></div>`;
+  if(!ok.length) return `<div class="aichart">${head}<div class="aiempty">nessun dato</div></div>`;
+  const lg=!!(o.log&&AI_LOGSCALE), f=v=>lg?Math.log10(Math.max(0,v)+1):v;
+  let lo=o.lo!=null?o.lo:Math.min(...ok), hi=o.hi!=null?o.hi:Math.max(...ok);
+  if(o.lo==null && o.fit){ lo=Math.min(...ok); hi=Math.max(...ok); const p=(hi-lo)*0.15||0.05; lo-=p; hi+=p; }
+  if(hi===lo) hi=lo+1;
+  const flo=f(lo), fhi=f(hi), X=i=>L+(n<=1?0:i*(W-L-R)/(n-1)), Y=v=>T+(H-T-B)*(1-(f(v)-flo)/((fhi-flo)||1));
+  let g="";
+  for(let k=0;k<=4;k++){ const fv=flo+(fhi-flo)*k/4, v=lg?Math.pow(10,fv)-1:fv, y=T+(H-T-B)*(1-k/4);
+    g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" class="gl"/><text x="${L-6}" y="${(y+3).toFixed(1)}" text-anchor="end" class="ax">${aiNum(v,o.axnd??(Math.abs(hi-lo)<5?1:0))}</text>`; }
+  [0,Math.floor((n-1)/2),n-1].filter((v,i,a)=>a.indexOf(v)===i).forEach(i=>{ g+=`<text x="${X(i).toFixed(1)}" y="${H-6}" text-anchor="${i===0?"start":i===n-1?"end":"middle"}" class="ax">${escapeHtml(String(days[i]||"").slice(5))}</text>`; });
+  let d="", area="", pts="", first=null, last=null;
+  vals.forEach((v,i)=>{ if(v==null) return; const x=X(i).toFixed(1), y=Y(v).toFixed(1);
+    d+=(d?"L":"M")+x+","+y; if(first==null) first=x; last=x;
+    pts+=`<circle cx="${x}" cy="${y}" r="2.6" fill="${o.color||'#58a6ff'}"><title>${escapeHtml(days[i]||"")}: ${v}${o.unit||""}</title></circle>`; });
+  area=`M${first},${H-B} `+d.replace(/^M/,"L")+` L${last},${H-B} Z`;
+  return `<div class="aichart">${head}<svg viewBox="0 0 ${W} ${H}">${g}<path d="${area}" fill="${o.color||'#58a6ff'}" fill-opacity=".12"/><path d="${d}" fill="none" stroke="${o.color||'#58a6ff'}" stroke-width="2"/>${pts}</svg>${lg?'<div class="ch-f">scala log</div>':''}</div>`;
+}
+function aiHostBars(title, hs, get, unit, warn, bad){
+  const rows=hs.map(x=>({h:x.host,v:get(x)})).filter(r=>r.v!=null).sort((a,b)=>b.v-a.v);
+  const max=Math.max(100,...rows.map(r=>r.v));
+  return `<div class="aichart"><div class="ch-h"><b>${escapeHtml(title)}</b></div>`+(rows.map(r=>{ const c=r.v>=bad?"var(--bad)":r.v>=warn?"var(--warn)":"var(--ok)";
+    return `<div class="hb"><span>${escapeHtml(r.h)}</span><div><i style="width:${(r.v/max*100).toFixed(1)}%;background:${c}"></i></div><b>${aiNum(r.v,0,unit)}</b></div>`; }).join("")||'<div class="aiempty">nessun dato</div>')+`</div>`;
+}
+function aiTrendCharts(f, which){
+  const tr=f.trend||[], days=tr.map(t=>t.day), col=k=>tr.map(t=>t[k]);
+  const C={
+    availability:()=>aiChart("Disponibilità flotta %",days,col("availability"),{fit:true,hi:100,nd:2,axnd:2,unit:"%",color:"#3fb950"}),
+    reboots:()=>aiChart("Riavvii al giorno",days,col("reboots"),{lo:0,nd:0,log:true,color:"#f0883e"}),
+    upgradable:()=>aiChart("Pacchetti da aggiornare",days,col("upgradable"),{lo:0,nd:0,log:true,color:"#d29922"}),
+    sai:()=>aiChart("SAI medio",days,col("sai_avg"),{lo:0,nd:1,log:true,color:"#f85149"}),
+    mem:()=>aiChart("RAM media %",days,col("mem_avg"),{lo:0,hi:100,nd:0,unit:"%",color:"#58a6ff"}),
+  };
+  return which.map(k=>C[k]()).join("");
+}
+function aiLogLines(hs){
+  const L=[], now=Math.floor(Date.now()/1000);
+  const ln=(ts,host,lvl,src,msg)=>L.push({ts,host,lvl,src,msg});
+  hs.forEach(x=>{ const s=x.stability||{}, u=x.updates||{}, c=x.capacity||{}, se=x.security||{};
+    if(x.online===false) ln(now,x.host,"err","probe","host non raggiungibile");
+    (s.failed_units||[]).forEach(n=>ln(now,x.host,"err","systemd","unit fallita: "+n));
+    if(s.logind_errors_24h) ln(now,x.host,"warn","logind",s.logind_errors_24h+" errori nelle ultime 24h");
+    if(s.oom_kills_7d) ln(now,x.host,"warn","kernel",s.oom_kills_7d+" OOM kill negli ultimi 7 gg");
+    if(s.containers_degraded_pct) ln(now,x.host,"warn","docker","container degradati "+s.containers_degraded_pct+"% del tempo ("+(s.containers||[]).join("/")+")");
+    if(u.reboot_required) ln(now,x.host,"warn","apt","riavvio richiesto da "+(u.reboot_pending_days??"?")+" gg"+((u.reboot_pkgs||[]).length?": "+u.reboot_pkgs.join(", "):""));
+    if(u.upgradable) ln(now,x.host,"info","apt",u.upgradable+" pacchetti aggiornabili");
+    if(u.unattended_last_run_h!=null) ln(now-Math.round(u.unattended_last_run_h*3600),x.host,u.unattended_last_result&&u.unattended_last_result!=="ok"?"warn":"info","unattended-upgrades","ultimo run: "+(u.unattended_last_result||"n/d")+(u.unattended_errors_7d?" · "+u.unattended_errors_7d+" errori 7gg":""));
+    if(u.apt_runs_7d!=null) ln(now,x.host,"info","apt",`7gg: ${u.apt_runs_7d} run (${u.apt_auto_runs_7d||0} automatici), ${u.apt_pkgs_7d||0} pacchetti`);
+    (u.automation_issues||[]).forEach(i=>ln(now,x.host,"warn","automazione",i));
+    if(se.cve_exploit||se.cve_critical) ln(now,x.host,"err","cve",`${se.cve_critical||0} critiche · ${se.cve_exploit||0} con exploit`);
+    if(c.disk_days_to_90!=null) ln(now,x.host,c.disk_days_to_90<60?"warn":"info","disk",`${c.disk_max_mount||""} al ${aiNum(c.disk_max_pct,0,"%")} · 90% tra ~${c.disk_days_to_90} gg`);
+  });
+  (SEC_EVENTS||[]).slice(0,80).forEach(e=>ln(e.ts,e.host,e.severity==="high"||e.severity==="critical"?"err":e.severity==="medium"?"warn":"info","security/"+e.type,evDesc(e)));
+  L.sort((a,b)=>b.ts-a.ts || a.host.localeCompare(b.host));
+  return L;
+}
 function renderAi(){
   if(!AI) return;
   const f=(AI.kpis||{}).fleet||{}, hs=(AI.kpis||{}).hosts||[];
-  const days=Math.max(0,...hs.map(h=>h.days_observed||0));
-  const effs=f.efficiency||{};
-  const effTxt=Object.keys(effs).map(k=>effs[k]+" "+k).join(" · ")||"—";
-  const tiles=[
-    {v:aiNum(f.health,0), l:"Salute flotta", s:(f.online??"—")+"/"+(f.hosts??"—")+" online", c:aiRag(f.health)},
-    {v:aiNum(f.availability_30d,2,"%"), l:"Disponibilità", s:(days<30?"su "+days+" gg":"30 gg")+" · "+(f.outages_30d||0)+" interr.", c:aiAvailC(f.availability_30d)},
-    {v:f.upgradable??"—", l:"Da aggiornare", s:(f.reboot_pending||0)+" riavvii pendenti", c:(f.reboot_pending||f.upgradable>=10)?"amber":"green"},
-    {v:(f.automation_known? f.automation_ok+"/"+f.automation_known:"—"), l:"Automatismi", s:"aggiorn. automatici ok", c:!f.automation_known?"":f.automation_ok===f.automation_known?"green":"amber"},
-    {v:aiNum((f.scores||{}).security,0), l:"Sicurezza", s:(f.cve_exploit||0)+" CVE exploit", c:aiRag((f.scores||{}).security)},
-    {v:aiNum(f.mem_avg_7d,0,"%"), l:"Resa (RAM)", s:effTxt, c:aiRag((f.scores||{}).capacity)},
-  ];
-  document.getElementById("aiKpis").innerHTML=tiles.map(t=>
-    `<div class="seckpi-tile clk" data-aisec="hosts" title="${escapeHtml(t.l)}: ${escapeHtml(t.s)}"><div class="v ${t.c}">${escapeHtml(String(t.v))}</div><div class="l">${t.l}</div><div class="sub">${escapeHtml(t.s)}</div></div>`).join("");
   const st=AI.state||{}, rep=AI_VIEW;
   const src=rep?(rep.status==="ai"?"agenti AI":rep.status==="parziale"?"AI parziale":"regole"):"";
   document.getElementById("aiSub").textContent = st.running ? "analisi in corso…" :
@@ -3808,17 +3929,65 @@ function renderAi(){
   const rb=document.getElementById("aiRunBtn");
   rb.style.display=(ME&&ME.role==="admin")?"":"none"; rb.disabled=!!st.running;
   rb.textContent=st.running?"… in corso":"↻ analizza";
-  const brief=document.getElementById("aiBrief"), ag=document.getElementById("aiAgents");
-  if(!rep){
-    brief.innerHTML=`<div class="aiempty">Nessuna analisi ancora. Gli agenti analizzano la flotta ogni giorno alle ${String(AI.ai.hour).padStart(2,"0")}:00 (${escapeHtml(AI.ai.tz)})${AI.ai.configured?"":" — LLM non configurato: valutazione a regole"}.</div>`;
-    ag.innerHTML=""; return;
+  document.getElementById("aiTabs").innerHTML=AI_TABS.map(([k,l])=>`<button type="button" class="aitab ${AI_TAB===k?"on":""}" data-aitab="${k}">${l}</button>`).join("")
+    +(AI_TAB==="trend"||AI_TAB==="agenti"?`<button type="button" class="aitab tg2 ${AI_LOGSCALE?"on":""}" data-ailog="1" title="Scala logaritmica sui grafici di conteggio (riavvii, pacchetti, SAI)">log</button>`:"");
+  const body=document.getElementById("aiTabBody");
+  const co=rep?((rep.result||{}).coordinator||{}):{}, agents=rep?((rep.result||{}).agents||{}):{};
+  let h="";
+  if(AI_TAB==="sintesi"){
+    const days=Math.max(0,...hs.map(x=>x.days_observed||0)), effs=f.efficiency||{};
+    const effTxt=Object.keys(effs).map(k=>effs[k]+" "+k).join(" · ")||"—";
+    const tiles=[
+      {v:aiNum(f.health,0), l:"Salute flotta", s:(f.online??"—")+"/"+(f.hosts??"—")+" online", c:aiRag(f.health), t:"server"},
+      {v:aiNum(f.availability_30d,2,"%"), l:"Disponibilità", s:(days<30?"su "+days+" gg":"30 gg")+" · "+(f.outages_30d||0)+" interr.", c:aiAvailC(f.availability_30d), t:"trend"},
+      {v:f.upgradable??"—", l:"Da aggiornare", s:(f.reboot_pending||0)+" riavvii pendenti", c:(f.reboot_pending||f.upgradable>=10)?"amber":"green", t:"log"},
+      {v:(f.automation_known? f.automation_ok+"/"+f.automation_known:"—"), l:"Automatismi", s:"aggiorn. automatici ok", c:!f.automation_known?"":f.automation_ok===f.automation_known?"green":"amber", t:"log"},
+      {v:aiNum((f.scores||{}).security,0), l:"Sicurezza", s:(f.cve_exploit||0)+" CVE exploit", c:aiRag((f.scores||{}).security), t:"server"},
+      {v:aiNum(f.mem_avg_7d,0,"%"), l:"Resa (RAM)", s:effTxt, c:aiRag((f.scores||{}).capacity), t:"server"},
+    ];
+    h+=`<div class="aikpis">`+tiles.map(t=>`<div class="seckpi-tile clk" data-aitab="${t.t}" title="${escapeHtml(t.l)}: ${escapeHtml(t.s)}"><div class="v ${t.c}">${escapeHtml(String(t.v))}</div><div class="l">${t.l}</div><div class="sub">${escapeHtml(t.s)}</div></div>`).join("")+`</div>`;
+    const brief = rep ? `<div class="aibrief ${aiSt(co.stato)}"><div class="bt"><span class="stdot ${aiSt(co.stato)}"></span><b>${escapeHtml(co.titolo||"Sintesi")}</b>${co.trend&&co.trend!=="n/d"?` <span class="prio bassa">trend: ${escapeHtml(co.trend)}</span>`:""}</div><p>${escapeHtml(co.sintesi||"")}</p><div class="aih">Azioni consigliate</div><div class="aiacts">${aiActs(co.azioni)}</div></div>`
+      : `<div class="aiempty">Nessuna analisi ancora. Gli agenti analizzano la flotta ogni giorno alle ${String(AI.ai.hour).padStart(2,"0")}:00 (${escapeHtml(AI.ai.tz)})${AI.ai.configured?"":" — LLM non configurato: valutazione a regole"}.</div>`;
+    const post=`<div class="aipost"><div class="aih">Postura per server <span class="aimut">(0–100, clic = dettaglio)</span></div><table class="hmtbl"><tr><th></th><th>Salute</th>${AI_SCORE_COLS.map(c=>`<th>${c[1]}</th>`).join("")}</tr>`+
+      hs.map(x=>`<tr class="clk" data-aitab="server"><td class="hn">${escapeHtml(x.host)}${x.online===false?' <span class="prio alta">off</span>':""}</td>${aiCell(x.health)}${AI_SCORE_COLS.map(c=>aiCell((x.scores||{})[c[0]])).join("")}</tr>`).join("")+`</table>
+      <div class="agstrip">${(AI.ai.agents||[]).map(a=>{ const r=agents[a.id]||{}; return `<span class="clk" data-aitab="agenti" data-aiag="${a.id}"><span class="stdot ${aiSt(r.stato)}"></span>${a.icon} ${escapeHtml(a.name)}</span>`; }).join("")}</div></div>`;
+    h+=`<div class="aisyn">${brief}${post}</div>`;
+  } else if(AI_TAB==="agenti"){
+    const ags=AI.ai.agents||[]; if(!ags.find(a=>a.id===AI_AG)) AI_AG=(ags[0]||{}).id;
+    h+=`<div class="aisubt">`+ags.map(a=>{ const r=agents[a.id]||{}; return `<button type="button" class="aitab ${AI_AG===a.id?"on":""}" data-aiag="${a.id}"><span class="stdot ${aiSt(r.stato)}"></span>${a.icon} ${escapeHtml(a.name)}</button>`; }).join("")+`</div>`;
+    const a=ags.find(x=>x.id===AI_AG)||{}, r=agents[AI_AG]||{};
+    const charts={
+      stability: aiTrendCharts(f,["availability","reboots"])+aiHostBars("Disponibilità 30 gg per server",hs,x=>(x.stability||{}).availability_30d,"%",101,101),
+      updates: aiTrendCharts(f,["upgradable","reboots"])+aiHostBars("Pacchetti aggiornabili per server",hs,x=>(x.updates||{}).upgradable,"",10,50),
+      security: aiTrendCharts(f,["sai"])+aiHostBars("SAI max 7 gg per server",hs,x=>(x.security||{}).sai_max_7d,"",40,75),
+      capacity: aiTrendCharts(f,["mem"])+aiHostBars("Disco più pieno per server",hs,x=>(x.capacity||{}).disk_max_pct,"%",80,90),
+    }[AI_AG]||"";
+    h+=`<div class="aiagd"><div class="txt"><div class="bt"><span class="stdot ${aiSt(r.stato)}"></span><b>${a.icon||""} ${escapeHtml(a.name||"")}</b><span class="prio bassa">${r.fonte==="ai"?"AI":"regole"} · ${escapeHtml(r.stato||"—")}</span></div>
+      <p>${escapeHtml(r.sintesi||"nessun report")}</p>
+      ${(r.evidenze||[]).length?`<div class="aih">Evidenze</div><ul>${r.evidenze.map(e=>`<li>${escapeHtml(e)}</li>`).join("")}</ul>`:""}
+      <div class="aih">Azioni</div><div class="aiacts">${aiActs(r.azioni)}</div></div><div class="gr">${charts}</div></div>`;
+  } else if(AI_TAB==="server"){
+    h+=`<div style="overflow:auto"><table class="aitbl big"><tr><th>Server</th><th class="num">Salute</th><th class="num">Disp. 7g</th><th class="num">Disp. 30g</th><th class="num">MTBF h</th><th class="num">Riavvii</th><th class="num">Agg.</th><th>Riavvio</th><th>Automatismi</th><th class="num">SAI max</th><th class="num">CVE⚡</th><th class="num">Disco</th><th class="num">gg→90%</th><th>Resa</th></tr>`+
+    hs.map(x=>{ const s=x.stability, u=x.updates, c=x.capacity, se=x.security;
+      return `<tr><td><b>${escapeHtml(x.host)}</b>${x.online===false?' <span class="prio alta">offline</span>':""}</td>
+      <td class="num"><span class="sc ${x.rag}">${aiNum(x.health,0)}</span></td>
+      <td class="num">${aiNum(s.availability_7d,2,"%")}</td><td class="num">${aiNum(s.availability_30d,2,"%")}</td>
+      <td class="num">${s.outages_30d?aiNum(s.mtbf_h,0):"∞"}</td><td class="num">${s.reboots_30d}</td>
+      <td class="num">${u.upgradable??"—"}</td><td>${u.reboot_required?`<span class="prio media">da ${u.reboot_pending_days} gg</span>`:"no"}</td>
+      <td title="${escapeHtml((u.automation_issues||[]).join("; "))}"><span class="stdot ${aiSt(u.automation==="ok"?"ok":u.automation==="n/d"?"":"attenzione")}" style="display:inline-block"></span> ${escapeHtml(u.automation)}${u.unattended_last_run_h!=null?" · "+aiNum(u.unattended_last_run_h,0)+"h fa":""}</td>
+      <td class="num">${se.sai_max_7d??"—"}</td><td class="num">${se.cve_exploit??"—"}</td><td class="num">${aiNum(c.disk_max_pct,0,"%")}</td><td class="num">${c.disk_days_to_90??"—"}</td><td>${escapeHtml(c.efficiency)}</td></tr>`; }).join("")+`</table></div>
+    <div class="aimut" style="margin-top:8px">Salute = 35% stabilità + 25% aggiornamenti + 20% sicurezza + 20% capacità. I KPI li calcola il collector; gli agenti li commentano.</div>`;
+  } else if(AI_TAB==="trend"){
+    h+=`<div class="aigrid">${aiTrendCharts(f,["availability","reboots","upgradable","sai","mem"])}</div>`;
+  } else if(AI_TAB==="log"){
+    const L=aiLogLines(hs);
+    h+=`<div class="ailog">`+(L.map(l=>`<div class="ll ${l.lvl}"><span class="t">${aiTs(l.ts)}</span><span class="hn">${escapeHtml(l.host)}</span><span class="lv">${l.lvl.toUpperCase()}</span><span class="sr">${escapeHtml(l.src)}</span><span class="m">${escapeHtml(l.msg)}</span></div>`).join("")||'<div class="aiempty">nessuna riga</div>')+`</div>`;
+  } else if(AI_TAB==="storico"){
+    if(!AI_HIST || Date.now()-AI_HIST_TS>60000){ AI_HIST_TS=Date.now();
+      fetch("/api/ai/reports").then(r=>r.json()).then(j=>{ AI_HIST=j.reports||[]; if(AI_TAB==="storico") renderAi(); }).catch(()=>{}); }
+    h+=`<div class="aihist">`+((AI_HIST||[]).map(r=>`<div class="r ${rep&&rep.id===r.id?"sel":""}" data-airep="${r.id}"><span class="stdot ${aiSt(r.stato)}"></span><b>${aiTs(r.ts)}</b><span>${escapeHtml(r.titolo||"")}</span><span class="aimut" style="margin-left:auto">${escapeHtml(r.trigger||"")} · ${escapeHtml(r.status||"")} · salute ${aiNum(r.health,0)}</span><a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=pdf&id=${r.id}">PDF</a><a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=md&id=${r.id}">MD</a></div>`).join("")||'<div class="aiempty">caricamento…</div>')+`</div>`;
   }
-  const co=(rep.result||{}).coordinator||{};
-  const acts=(co.azioni||[]).slice(0,3).map(a=>`<div class="aiact"><span class="prio ${escapeHtml(a.priorita)}">${escapeHtml(a.priorita)}</span><span class="h">${escapeHtml(a.host)}</span><span>${escapeHtml(a.azione)}</span></div>`).join("");
-  brief.innerHTML=`<div class="aibrief ${aiSt(co.stato)}" data-aisec="actions"><b>${escapeHtml(co.titolo||"Sintesi")}</b>${co.trend&&co.trend!=="n/d"?` <span class="prio bassa">trend: ${escapeHtml(co.trend)}</span>`:""}<p>${escapeHtml(co.sintesi||"")}</p><div class="aiacts">${acts}</div></div>`;
-  const agents=(rep.result||{}).agents||{};
-  ag.innerHTML=(AI.ai.agents||[]).map(a=>{ const r=agents[a.id]||{};
-    return `<div class="aiag" data-aisec="ag-${a.id}"><div class="n"><span class="stdot ${aiSt(r.stato)}"></span>${a.icon} ${escapeHtml(a.name)}<span class="src">${r.fonte==="ai"?"AI":"regole"}</span></div><div class="d">${escapeHtml(r.sintesi||"—")}</div></div>`; }).join("");
+  body.innerHTML=h;
 }
 function aiBars(vals, lo, hi, color){
   const w=200,h=46,n=vals.length||1,bw=Math.max(2,Math.floor(w/n)-2);
@@ -3870,10 +4039,16 @@ function openAiDrawer(sec){
   const el=sec&&document.getElementById("ai-"+sec); if(el) el.scrollIntoView({block:"start"});
 }
 function closeAiDrawer(){ document.getElementById("aiOvl").classList.remove("on"); document.getElementById("aiDrawer").classList.remove("on"); }
-document.getElementById("aiPanel").addEventListener("click", e=>{
-  const t=e.target.closest("[data-aisec]"); if(t) openAiDrawer(t.dataset.aisec);
+document.getElementById("aiPanel").addEventListener("click", async e=>{
+  const t=e.target.closest("[data-aitab]"); if(t){ AI_TAB=t.dataset.aitab; if(t.dataset.aiag) AI_AG=t.dataset.aiag; renderAi(); return; }
+  const g=e.target.closest("[data-aiag]"); if(g){ AI_AG=g.dataset.aiag; renderAi(); return; }
+  if(e.target.closest("[data-ailog]")){ AI_LOGSCALE=!AI_LOGSCALE; renderAi(); return; }
+  const r=e.target.closest("[data-airep]"); if(!r) return;
+  const id=Number(r.dataset.airep);
+  if(AI&&AI.report&&AI.report.id===id){ AI_PIN=false; AI_VIEW=AI.report; }
+  else { try{ AI_VIEW=await (await fetch("/api/ai/report?id="+id)).json(); AI_PIN=true; }catch(_){ return; } }
+  AI_TAB="sintesi"; renderAi();
 });
-document.getElementById("aiHistBtn").onclick=()=>openAiDrawer("hosts");
 document.getElementById("aiX").onclick=closeAiDrawer;
 document.getElementById("aiOvl").onclick=closeAiDrawer;
 document.getElementById("aiBody").addEventListener("click", async e=>{
