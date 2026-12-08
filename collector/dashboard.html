@@ -342,6 +342,12 @@
   .snk .col-cap{fill:var(--mut);font-size:10px;text-transform:uppercase;letter-spacing:.05em}
   .snk .fl{fill:none;stroke-linecap:round;stroke-dasharray:3 14;opacity:.95;animation:flowmv linear infinite}
   @keyframes flowmv{to{stroke-dashoffset:-34}}
+  .snk .fl.fin{stroke-dasharray:0.1 13;animation-name:flowin}
+  .snk .fl.fout{stroke-dasharray:11 10;stroke-linecap:butt;animation-name:flowout}
+  @keyframes flowin{to{stroke-dashoffset:-26.2}}
+  @keyframes flowout{to{stroke-dashoffset:-42}}
+  .snk .half{font-size:10.5px;font-weight:700;letter-spacing:.08em}
+  .flowdash .snk .half{font-size:12px}
   @media (prefers-reduced-motion:reduce){.snk .fl{animation:none}}
   .flowdash .mhead{flex-wrap:wrap}
   .flowdash .flowbody{flex:1;overflow:auto;padding:16px 22px}
@@ -1619,7 +1625,7 @@ function drawSankey(box, entries, dirs){
   const multi=srvHosts.length>1;
   const srvColTotal=srvHosts.reduce((s,h)=>s+srvNodeVal(h),0)||1;
 
-  const nodeW=13, G=12, padT=28, padB=16, W=Math.max(680, box.clientWidth);
+  const nodeW=13, G=12, padT=46, padB=16, W=Math.max(680, box.clientWidth);
   const colTotalMax=Math.max(hasIn?din.total:0, hasOut?dout.total:0, srvColTotal, 1);
   const counts=[srvHosts.length||1];
   if(hasIn)  counts.push(din.ips.length, din.ports.length);
@@ -1665,14 +1671,14 @@ function drawSankey(box, entries, dirs){
   const portoutMap={}; portoutN.forEach((n,i)=>{n.idx=i; portoutMap[n.key]=n;});
 
   let ribbons="", flows="";
-  function ribbon(a,b,v,color,lab){
+  function ribbon(a,b,v,color,lab,dir){
     const L=a.x<b.x?a:b, R=a.x<b.x?b:a;
     const sx=L.x+nodeW, dx=R.x, mx=(sx+dx)/2;
     const sy0=L.outOff, sy1=L.outOff+v*scale; L.outOff=sy1;
     const dy0=R.inOff,  dy1=R.inOff +v*scale; R.inOff=dy1;
     ribbons+=`<path d="M${sx.toFixed(1)},${sy0.toFixed(1)} C${mx.toFixed(1)},${sy0.toFixed(1)} ${mx.toFixed(1)},${dy0.toFixed(1)} ${dx.toFixed(1)},${dy0.toFixed(1)} L${dx.toFixed(1)},${dy1.toFixed(1)} C${mx.toFixed(1)},${dy1.toFixed(1)} ${mx.toFixed(1)},${sy1.toFixed(1)} ${sx.toFixed(1)},${sy1.toFixed(1)} Z" fill="${color}" fill-opacity=".30"><title>${escapeHtml(lab)} · ${v} conn</title></path>`;
-    const cy0=(sy0+sy1)/2, cy1=(dy0+dy1)/2, sw=Math.max(1.2,Math.min(v*scale*0.45,7)), dur=Math.max(0.6,4.5/Math.sqrt(v)).toFixed(2);
-    flows+=`<path class="fl" d="M${sx.toFixed(1)},${cy0.toFixed(1)} C${mx.toFixed(1)},${cy0.toFixed(1)} ${mx.toFixed(1)},${cy1.toFixed(1)} ${dx.toFixed(1)},${cy1.toFixed(1)}" stroke="${color}" stroke-width="${sw.toFixed(1)}" style="animation-duration:${dur}s"/>`;
+    const cy0=(sy0+sy1)/2, cy1=(dy0+dy1)/2, sw=dir==="in"?Math.max(3,Math.min(v*scale*0.5,8)):Math.max(1.6,Math.min(v*scale*0.4,6)), dur=Math.max(0.6,4.5/Math.sqrt(v)).toFixed(2);
+    flows+=`<path class="fl f${dir}" d="M${sx.toFixed(1)},${cy0.toFixed(1)} C${mx.toFixed(1)},${cy0.toFixed(1)} ${mx.toFixed(1)},${cy1.toFixed(1)} ${dx.toFixed(1)},${cy1.toFixed(1)}" stroke="${color}" stroke-width="${sw.toFixed(1)}" style="animation-duration:${dur}s"/>`;
   }
   function aggr(list, ka, kb){ const m={}; list.forEach(f=>{const k=f[ka]+"|"+f[kb]; m[k]=(m[k]||0)+f.n;});
     return Object.keys(m).map(k=>{const p=k.split("|"); return {[ka]:p[0],[kb]:p[1],n:m[k]};}); }
@@ -1680,21 +1686,21 @@ function drawSankey(box, entries, dirs){
     // IP → porta (aggregato per ip,porta)
     aggr(din.shown,"ip","port").map(f=>({ip:f.ip,port:+f.port,n:f.n}))
       .sort((x,y)=>(ipinMap[x.ip].idx-ipinMap[y.ip].idx)||(portinMap[x.port].idx-portinMap[y.port].idx))
-      .forEach(f=>ribbon(ipinMap[f.ip], portinMap[f.port], f.n, portinMap[f.port].col, ipinMap[f.ip].label+" → "+portinMap[f.port].label));
+      .forEach(f=>ribbon(ipinMap[f.ip], portinMap[f.port], f.n, portinMap[f.port].col, ipinMap[f.ip].label+" → "+portinMap[f.port].label, "in"));
     // porta → server (aggregato per porta,host)
     aggr(din.shown,"port","host").map(f=>({port:+f.port,host:f.host,n:f.n}))
       .sort((x,y)=>(portinMap[x.port].idx-portinMap[y.port].idx)||(srvMap[x.host].idx-srvMap[y.host].idx))
-      .forEach(f=>ribbon(portinMap[f.port], srvMap[f.host], f.n, portinMap[f.port].col, portinMap[f.port].label+" → "+f.host));
+      .forEach(f=>ribbon(portinMap[f.port], srvMap[f.host], f.n, portinMap[f.port].col, portinMap[f.port].label+" → "+f.host, "in"));
   }
   if(hasOut){
     // server → porta (aggregato per host,porta)
     aggr(dout.shown,"host","port").map(f=>({host:f.host,port:+f.port,n:f.n}))
       .sort((x,y)=>(srvMap[x.host].idx-srvMap[y.host].idx)||(portoutMap[x.port].idx-portoutMap[y.port].idx))
-      .forEach(f=>ribbon(srvMap[f.host], portoutMap[f.port], f.n, portoutMap[f.port].col, f.host+" → "+portoutMap[f.port].label));
+      .forEach(f=>ribbon(srvMap[f.host], portoutMap[f.port], f.n, portoutMap[f.port].col, f.host+" → "+portoutMap[f.port].label, "out"));
     // porta → IP (aggregato per porta,ip)
     aggr(dout.shown,"port","ip").map(f=>({port:+f.port,ip:f.ip,n:f.n}))
       .sort((x,y)=>(portoutMap[x.port].idx-portoutMap[y.port].idx)||(ipoutMap[x.ip].idx-ipoutMap[y.ip].idx))
-      .forEach(f=>ribbon(portoutMap[f.port], ipoutMap[f.ip], f.n, portoutMap[f.port].col, portoutMap[f.port].label+" → "+ipoutMap[f.ip].label));
+      .forEach(f=>ribbon(portoutMap[f.port], ipoutMap[f.ip], f.n, portoutMap[f.port].col, portoutMap[f.port].label+" → "+ipoutMap[f.ip].label, "out"));
   }
 
   function rect(n,col,title){ return `<rect x="${n.x}" y="${n.y0.toFixed(1)}" width="${nodeW}" height="${n.h.toFixed(1)}" rx="2" fill="${col}">${title?`<title>${escapeHtml(title)}</title>`:""}</rect>`; }
@@ -1704,10 +1710,18 @@ function drawSankey(box, entries, dirs){
   if(hasIn)  svg+=cap(X.ipin+nodeW/2,"IP remoti (in)")+cap(X.portin+nodeW/2,"porte in");
   if(hasOut) svg+=cap(X.portout+nodeW/2,"porte out")+cap(X.ipout+nodeW/2,"IP remoti (out)");
   svg+=cap(X.srv+nodeW/2, multi?("server ("+srvHosts.length+")"):"server");
+  const IN_C="#58a6ff", OUT_C="#3fb950";
+  if(hasIn){ const x0=4, x1=X.srv-4;
+    svg=`<rect x="${x0}" y="24" width="${x1-x0}" height="${H-24}" rx="8" fill="${IN_C}" fill-opacity=".045"/>`+svg
+      +`<text x="${((x0+x1)/2).toFixed(1)}" y="38" text-anchor="middle" class="half" fill="${IN_C}">● INGRESSO · VERSO IL SERVER →</text>`; }
+  if(hasOut){ const x0=X.srv+nodeW+4, x1=W-4;
+    svg=`<rect x="${x0}" y="24" width="${x1-x0}" height="${H-24}" rx="8" fill="${OUT_C}" fill-opacity=".045"/>`+svg
+      +`<text x="${((x0+x1)/2).toFixed(1)}" y="38" text-anchor="middle" class="half" fill="${OUT_C}">━ USCITA · DAL SERVER →</text>`; }
   svg+=ribbons+`<g class="flows">${flows}</g>`;
+  const arrow=(n,col)=>{ const ax=n.x+nodeW+2, cy=n.y0+n.h/2; return `<path d="M${ax},${(cy-5).toFixed(1)} L${ax+7},${cy.toFixed(1)} L${ax},${(cy+5).toFixed(1)} Z" fill="${col}"/>`; };
   ipinN.forEach(n=>{ const cy=n.y0+n.h/2; svg+=rect(n,"#6e7681")+txt(n.x-6,cy-1,"end","nlab",n.label)+txt(n.x-6,cy+10,"end","nsub",n.sub); });
-  portinN.forEach(n=>{ svg+=rect(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
-  portoutN.forEach(n=>{ svg+=rect(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
+  portinN.forEach(n=>{ svg+=rect(n,n.col)+arrow(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
+  portoutN.forEach(n=>{ svg+=rect(n,n.col)+arrow(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
   ipoutN.forEach(n=>{ const cy=n.y0+n.h/2; svg+=rect(n,"#6e7681")+txt(n.x+nodeW+6,cy-1,"start","nlab",n.label)+txt(n.x+nodeW+6,cy+10,"start","nsub",n.sub); });
   // server: uno o più nodi
   srvN.forEach(n=>{
@@ -1739,7 +1753,7 @@ function renderFlow(){
   flowHosts=flowHosts.filter(h=>hosts.includes(h));
   if(!flowHosts.length) flowHosts=hosts.slice();
   tabsEl.innerHTML=hosts.map(h=>`<span class="tg ${flowHosts.includes(h)?'on':''}" data-flowhost="${escapeHtml(h)}">${escapeHtml(h)}</span>`).join("");
-  dirEl.innerHTML=[["in","← in ingresso"],["out","in uscita →"]]
+  dirEl.innerHTML=[["in","● ingresso → server"],["out","server → uscita ━"]]
     .map(([k,l])=>`<span class="tg ${flowDirs.includes(k)?'on':''}" data-flowdir="${k}">${l}</span>`).join("");
   const entries=flowHosts.map(h=>({host:h, flows:(LATEST[h]||{}).flows||{}}));
   drawSankey(document.getElementById("flowSnk"), entries, flowDirs);
