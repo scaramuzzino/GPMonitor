@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import time
 
-PROBE_VERSION = 7
+PROBE_VERSION = 8
 
 
 def run(cmd, timeout=10):
@@ -699,6 +699,7 @@ def _unattended():
     enabled = bool(re.search(r'Unattended-Upgrade\s+"1"', conf))
     log = _tail("/var/log/unattended-upgrades/unattended-upgrades.log", 131072) or ""
     last_ts, result, errors_7d = None, None, 0
+    prev_ts, prev_result = None, None   # ultimo run concluso
     since = time.time() - 7 * 86400
     for line in log.splitlines():
         m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ (\w+) (.*)", line)
@@ -710,6 +711,8 @@ def _unattended():
             continue
         level, msg = m.group(2), m.group(3)
         if msg.startswith("Starting unattended upgrades script"):
+            if result not in (None, "running"):
+                prev_ts, prev_result = last_ts, result
             last_ts, result = ts, "running"
         elif level in ("ERROR", "CRITICAL"):
             result = "error"
@@ -719,8 +722,26 @@ def _unattended():
             result = "ok"
         elif result != "error" and "Packages that will be upgraded" in msg:
             result = "upgrading"
+    # apt-daily (--download-only) scrive solo l'intestazione: se non c'e' un
+    # unattended-upgrade attivo, vale l'ultimo run concluso
+    if result == "running" and not _uu_active():
+        last_ts, result = (prev_ts, prev_result) if prev_result else (last_ts, None)
     return {"enabled": enabled, "last_run_ts": int(last_ts) if last_ts else None,
             "last_result": result, "errors_7d": errors_7d}
+
+
+def _uu_active():
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+        except Exception:
+            continue
+        if "unattended-upgrade" in cmd and "unattended-upgrade-shutdown" not in cmd:
+            return True
+    return False
 
 
 def system_health():

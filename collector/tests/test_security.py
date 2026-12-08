@@ -417,3 +417,34 @@ class SbomIgnoredTest(unittest.TestCase):
         self.assertEqual(r["ignored"], 1)
         self.assertEqual(r["severity"]["HIGH"], 1)
         self.assertEqual(r["nis2"]["color"], "bad")
+
+
+class UnattendedDownloadOnlyTest(unittest.TestCase):
+    def _probe(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "mprobe", os.path.join(os.path.dirname(__file__), "..", "monitor-probe.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    LOG = ("2026-12-08 06:53:20,978 INFO Starting unattended upgrades script\n"
+           "2026-12-08 06:53:42,361 INFO No packages found that can be upgraded unattended and no pending auto-removals\n"
+           "2026-12-08 09:45:54,039 INFO Starting unattended upgrades script\n"
+           "2026-12-08 09:45:54,041 INFO Initial blacklist: \n")
+
+    def test_download_only_run_falls_back_to_last_completed(self):
+        m = self._probe()
+        m._read = lambda p, n=0: 'APT::Periodic::Unattended-Upgrade "1";'
+        m._tail = lambda p, n=0: self.LOG
+        m._uu_active = lambda: False
+        r = m._unattended()
+        self.assertEqual(r["last_result"], "ok")
+        self.assertEqual(time.strftime("%H:%M", time.localtime(r["last_run_ts"])), "06:53")
+
+    def test_active_run_stays_running(self):
+        m = self._probe()
+        m._read = lambda p, n=0: 'APT::Periodic::Unattended-Upgrade "1";'
+        m._tail = lambda p, n=0: self.LOG
+        m._uu_active = lambda: True
+        self.assertEqual(m._unattended()["last_result"], "running")
