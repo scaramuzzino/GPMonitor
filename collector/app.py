@@ -842,7 +842,9 @@ def _summarize_sbom(project_path, data, cyclonedx):
     """Riduce l'output JSON di Trivy a un riepilogo: componenti, CVE per severità, licenze, verdetto NIS2."""
     sev = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
     vulns, pkgs, licenses = [], set(), {}
+    ignored = 0
     for res in (data.get("Results") or []):
+        ignored += sum(1 for m in (res.get("ModifiedFindings") or []) if (m.get("Type") or "vulnerability") == "vulnerability")
         for v in (res.get("Vulnerabilities") or []):
             s = (v.get("Severity") or "UNKNOWN").upper()
             sev[s] = sev.get(s, 0) + 1
@@ -873,7 +875,7 @@ def _summarize_sbom(project_path, data, cyclonedx):
     risky = [l for l in licenses if any(x in l.upper() for x in ("GPL", "AGPL", "SSPL", "UNKNOWN", "SCONOSCIUTA"))]
     return {
         "project": project_path, "ts": int(time.time()),
-        "components": len(pkgs), "cve_total": total, "severity": sev,
+        "components": len(pkgs), "cve_total": total, "severity": sev, "ignored": ignored,
         "vulns": vulns[:100],
         "licenses": sorted([{"name": k, "count": v} for k, v in licenses.items()], key=lambda x: -x["count"])[:40],
         "risky_licenses": risky[:20],
@@ -903,9 +905,17 @@ def sbom_project(project_path):
         if p.returncode != 0:
             return {"error": "clone fallito: " + (p.stderr or "").strip()[:200]}
         # 1) scan vulnerabilità + licenze (JSON dettagliato; Trivy aggiorna il DB CVE via internet)
-        r = subprocess.run(["trivy", "fs", "--scanners", "vuln,license", "--format", "json",
-                            "--quiet", "--timeout", "8m", tmp],
+        # .trivyignore(.yaml) del progetto: i finding esclusi restano visibili come "ignorati"
+        ign = []
+        for fn in (".trivyignore.yaml", ".trivyignore"):
+            if os.path.isfile(os.path.join(tmp, fn)):
+                ign = ["--ignorefile", os.path.join(tmp, fn)]
+                break
+        base = ["trivy", "fs", "--scanners", "vuln,license", "--format", "json", "--quiet", "--timeout", "8m"]
+        r = subprocess.run(base + ign + ["--show-suppressed", tmp],
                            capture_output=True, text=True, timeout=600, env=env)
+        if r.returncode != 0 and not (r.stdout or "").strip():  # trivy vecchio senza --show-suppressed
+            r = subprocess.run(base + ign + [tmp], capture_output=True, text=True, timeout=600, env=env)
         if r.returncode != 0 and not (r.stdout or "").strip():
             return {"error": "trivy fallito: " + (r.stderr or "").strip()[:200]}
         data = json.loads(r.stdout or "{}")
@@ -2188,6 +2198,19 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/gitlab/readme":
             q = parse_qs(u.query)
             self._json(200, gitlab_readme((q.get("project") or [""])[0], (q.get("file") or [""])[0] or None))
+        elif u.path == "/api/gitlab/sbom-summary":
+            out = {}
+            with db() as c:
+                for row in c.execute("SELECT project,data FROM project_sbom"):
+                    try:
+                        d = json.loads(row["data"])
+                    except Exception:
+                        continue
+                    out[row["project"]] = {"ts": d.get("ts"), "severity": d.get("severity") or {},
+                                           "ignored": d.get("ignored"),
+                                           "verdict": (d.get("nis2") or {}).get("verdict"),
+                                           "color": (d.get("nis2") or {}).get("color")}
+            self._json(200, out)
         elif u.path == "/api/gitlab/sbom":
             q = parse_qs(u.query)
             project = (q.get("project") or [""])[0]

@@ -405,3 +405,15 @@ class TestMacOSPartialMetrics(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class SbomIgnoredTest(unittest.TestCase):
+    def test_ignored_counts_modified_vulnerabilities(self):
+        import app  # noqa: E402
+        data = {"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-1", "Severity": "HIGH"}],
+                             "ModifiedFindings": [{"Type": "vulnerability", "Status": "ignored"},
+                                                  {"Type": "secret", "Status": "ignored"}]}]}
+        r = app._summarize_sbom("g/p", data, None)
+        self.assertEqual(r["ignored"], 1)
+        self.assertEqual(r["severity"]["HIGH"], 1)
+        self.assertEqual(r["nis2"]["color"], "bad")

@@ -387,7 +387,7 @@
   .gl-svc.down .sd{background:var(--bad)}
   .gl-svc .sn{font-family:ui-monospace,Menlo,monospace;color:var(--fg)}
   .gl-proj{display:flex;flex-direction:column;gap:6px}
-  .gl-prow{display:grid;grid-template-columns:minmax(0,1fr) 130px 72px 78px;align-items:center;gap:12px;
+  .gl-prow{display:grid;grid-template-columns:minmax(0,1fr) 110px 64px 70px 250px;align-items:center;gap:12px;
            background:#0d1117;border:1px solid var(--line);border-radius:9px;padding:9px 13px;font-size:12.5px}
   .gl-prow .pf{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .gl-prow .pbar{height:8px;border-radius:4px;background:#21262d;overflow:hidden}
@@ -438,6 +438,14 @@
   .acthint{font-size:11px;color:var(--mut);margin-top:8px}
   /* dettaglio progetto: metriche / README / SBOM */
   .pj-mtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin-bottom:8px}
+  .sbomb{display:flex;align-items:center;gap:4px;font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .sbomb .vd{font-weight:700;border-radius:20px;padding:1px 7px;border:1px solid var(--line);color:var(--mut)}
+  .sbomb.ok .vd{color:var(--ok);border-color:var(--ok)} .sbomb.warn .vd{color:var(--warn);border-color:var(--warn)}
+  .sbomb.bad .vd{color:var(--bad);border-color:var(--bad)}
+  .sbomb .c{min-width:24px;text-align:center;border-radius:5px;padding:1px 3px;background:#161b22;color:var(--mut)}
+  .sbomb .c.nz.k{background:rgba(248,81,73,.25);color:#ff7b72} .sbomb .c.nz.h{background:rgba(219,109,40,.25);color:#f0883e}
+  .sbomb .c.nz.m{background:rgba(210,153,34,.22);color:var(--warn)} .sbomb .c.nz.l{background:rgba(56,139,253,.18);color:#79c0ff}
+  .sbomb .c.nz.i{background:rgba(110,118,129,.25);color:var(--fg)}
   .gl-prow.clk{cursor:pointer} .gl-prow.clk:hover{border-color:var(--gl)}
   .pj-lang{display:flex;flex-direction:column;gap:6px}
   .pj-lrow{display:grid;grid-template-columns:130px 1fr 150px;align-items:center;gap:10px;font-size:12.5px}
@@ -757,12 +765,18 @@
   .secdash .panel-head{margin-bottom:10px}
   .secdash h3{font-size:13px;color:var(--fg);text-transform:none;letter-spacing:0;margin:0}
   /* ---- Analisi AI flotta: pannello affiancato a Sicurezza/Flussi (stessa altezza, niente scroll pagina) ---- */
-  .duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch}
-  @media(max-width:1100px){.duo{grid-template-columns:minmax(0,1fr)}.aipanel{min-height:560px}}
-  .aipanel{position:relative;background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:420px}
+  .duo{display:grid;grid-template-columns:minmax(0,35fr) minmax(0,65fr);gap:16px;align-items:stretch}
+  .leftcol{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .leftcol .winrow .winbar{flex:1 1 100%}
+  .leftcol .bkbtn{flex:1 1 100%;justify-content:center;padding:9px 18px}
+  .leftcol .netpanel{flex:1;min-width:0}
+  .leftcol .seckpis{grid-template-columns:repeat(3,1fr)}
+  @media(max-width:1100px){.duo{grid-template-columns:minmax(0,1fr)}.aipanel{min-height:620px}}
+  @media(max-width:1500px){.aiagents{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .aipanel{position:relative;background:var(--card);border:1px solid var(--line);border-top:2px solid #a371f7;border-radius:10px;min-height:520px}
   .aiwrap{position:absolute;inset:14px 16px;display:flex;flex-direction:column;min-height:0}
   .aihead{display:flex;align-items:center;gap:8px;margin-bottom:13px;border-bottom:1px solid var(--line);padding-bottom:9px}
-  .aihead .t{font-size:13.5px;font-weight:600;color:var(--fg);white-space:nowrap}
+  .aihead .t{font-size:16px;font-weight:600;color:var(--fg);white-space:nowrap}
   .aihead .t i{font-style:normal;color:#a371f7}
   .aihead .s{font-size:10.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
   .aibtn{background:#0d1117;border:1px solid var(--line);color:var(--mut);border-radius:20px;font-size:11px;padding:2px 10px;cursor:pointer;white-space:nowrap}
@@ -771,23 +785,23 @@
   .aikpis{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px}
   @media(max-width:560px){.aikpis{grid-template-columns:repeat(3,1fr)}}
   .aikpis .seckpi-tile{padding:9px 4px 7px}
-  .aikpis .seckpi-tile .v{font-size:19px}
+  .aikpis .seckpi-tile .v{font-size:24px}
   .aikpis .seckpi-tile .sub{font-size:9.5px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .aibrief{background:#0d1117;border:1px solid var(--line);border-left:3px solid var(--kc,#6e7681);border-radius:8px;padding:9px 12px;margin-bottom:10px;cursor:pointer}
   .aibrief:hover{border-color:var(--accent)}
-  .aibrief b{font-size:13px} .aibrief p{margin:4px 0 6px;font-size:12px;line-height:1.45;color:#c9d1d9}
+  .aibrief b{font-size:14.5px} .aibrief p{margin:5px 0 8px;font-size:13.5px;line-height:1.45;color:#c9d1d9}
   .aiacts{display:flex;flex-direction:column;gap:3px}
-  .aiact{font-size:11.5px;display:flex;gap:6px;align-items:baseline;line-height:1.35}
+  .aiact{font-size:12.5px;display:flex;gap:6px;align-items:baseline;line-height:1.35}
   .aiact .h{color:var(--accent);font-weight:600;white-space:nowrap}
   .prio{font-size:9px;font-weight:800;text-transform:uppercase;border-radius:10px;padding:0 6px;letter-spacing:.03em;white-space:nowrap}
   .prio.alta{background:rgba(248,81,73,.18);color:var(--bad)} .prio.media{background:rgba(210,153,34,.18);color:var(--warn)}
   .prio.bassa{background:rgba(110,118,129,.18);color:var(--mut)}
-  .aiagents{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1;min-height:0;overflow:auto;align-content:start}
+  .aiagents{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;flex:1;min-height:0;overflow:auto;align-content:start}
   .aiag{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer;min-width:0}
   .aiag:hover{border-color:var(--accent)}
-  .aiag .n{font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:6px}
+  .aiag .n{font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:6px}
   .aiag .n .src{margin-left:auto;font-size:9px;color:var(--mut);font-weight:500;text-transform:uppercase}
-  .aiag .d{font-size:11px;color:#c9d1d9;line-height:1.4;margin-top:4px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .aiag .d{font-size:12.5px;color:#c9d1d9;line-height:1.45;margin-top:6px;display:-webkit-box;-webkit-line-clamp:8;-webkit-box-orient:vertical;overflow:hidden}
   .stdot{width:9px;height:9px;border-radius:50%;flex-shrink:0;background:var(--kc,#6e7681);box-shadow:0 0 6px var(--kc,transparent)}
   .st-ok{--kc:#3fb950} .st-attenzione{--kc:#e3b341} .st-critico{--kc:#f85149} .st-nd{--kc:#6e7681}
   .aiempty{color:var(--mut);font-size:12px;padding:18px 6px;text-align:center}
@@ -922,7 +936,9 @@
     <button class="carbtn right" id="carR" title="scorri">›</button>
   </div>
 
-  <!-- controllo finestra temporale (metà larghezza) + azione backup/snapshot -->
+  <div class="duo">
+  <div class="leftcol">
+  <!-- controllo finestra temporale + azione backup/snapshot -->
   <div class="winrow">
     <div class="winbar">
       <span class="label">Finestra</span>
@@ -933,7 +949,6 @@
     <button class="bkbtn" id="bkBtn" style="display:none" title="Backup dati o snapshot completo dei server → Dropbox">💾 Backup / Snapshot</button>
   </div>
 
-  <div class="duo">
   <!-- Sicurezza (SAI) + Flussi di rete in due tab -->
   <div class="netpanel">
     <div class="nettabs" id="netTabs">
@@ -969,7 +984,8 @@
       <div class="snk" id="flowSnk"></div>
     </section>
   </div>
-  <!-- Analisi AI della flotta: KPI giornalieri + agenti (affiancato a Sicurezza/Flussi) -->
+  </div>
+  <!-- Analisi AI della flotta: KPI giornalieri + agenti (colonna larga a destra, a tutta altezza) -->
   <div class="aipanel" id="aiPanel">
     <div class="aiwrap">
       <div class="aihead">
@@ -1797,6 +1813,24 @@ function glBackup(b){
     <div><b>${escapeHtml(b.file||'')}</b>
     <div class="gv" style="font-size:11.5px;margin-top:2px">${b.size?hbytes(b.size):'—'}${b.age_h!=null?` · ${b.age_h} ore fa`:''}</div></div></div>`;
 }
+let glSbom=null, glSbomTs=0, glSbomBusy=false;
+function sbomBadge(p){
+  const d=glSbom&&glSbom[p];
+  const tag=`data-p="${escapeHtml(p)}"`;
+  if(!d) return `<span ${tag} class="sbomb nd" title="SBOM non ancora generato"><span class="vd">SBOM —</span></span>`;
+  const s=d.severity||{}, ig=(d.ignored==null?'–':d.ignored);
+  const vd={ok:'Conforme',warn:'Attenzione',bad:'Azione'}[d.color]||(d.verdict||'—');
+  const ch=(k,v,t)=>`<span class="c ${k} ${v&&v!=='–'?'nz':''}" title="${t}">${v}</span>`;
+  return `<span ${tag} class="sbomb ${escapeHtml(d.color||'nd')}" title="SBOM NIS2: ${escapeHtml(d.verdict||'')} · critiche / alte / medie / basse / ignorate · ${d.ts?ago(d.ts):''}"><span class="vd">${escapeHtml(vd)}</span>${ch('k',s.CRITICAL||0,'Critiche')}${ch('h',s.HIGH||0,'Alte')}${ch('m',s.MEDIUM||0,'Medie')}${ch('l',s.LOW||0,'Basse')}${ch('i',ig,'Ignorate (.trivyignore)')}</span>`;
+}
+function glSbomLoad(){
+  if(glSbomBusy || (glSbom && Date.now()-glSbomTs<300000)) return;
+  glSbomBusy=true;
+  fetch("/api/gitlab/sbom-summary",{credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(j=>{
+    glSbom=j||{}; glSbomTs=Date.now();
+    document.querySelectorAll('.sbomb[data-p]').forEach(el=>{ el.outerHTML=sbomBadge(el.dataset.p); });
+  }).catch(()=>{}).finally(()=>{glSbomBusy=false;});
+}
 function glProjBars(list, n){
   list=(list||[]).slice(0,n); const max=Math.max(1,...list.map(p=>p.bytes||0));
   if(!list.length) return `<div class="empty">nessun progetto</div>`;
@@ -1804,7 +1838,8 @@ function glProjBars(list, n){
     <span class="pf">${escapeHtml(p.full||'')}</span>
     <div class="pbar"><i style="width:${Math.max(3,(p.bytes||0)/max*100).toFixed(1)}%"></i></div>
     <span class="psz">${escapeHtml(p.size||'')}</span>
-    <span class="gl-vis ${escapeHtml(p.vis||'')}">${escapeHtml(p.vis||'')}</span></div>`).join('')}</div>`;
+    <span class="gl-vis ${escapeHtml(p.vis||'')}">${escapeHtml(p.vis||'')}</span>
+    ${sbomBadge(p.full||'')}</div>`).join('')}</div>${(setTimeout(glSbomLoad,0),'')}`;
 }
 // ---- Mail (Mailu) + Kubernetes: icone prodotto, rilevamento, drawer ----
 function MAIL_ICON(px){ return `<svg viewBox="0 0 24 24" width="${px}" height="${px}" aria-label="Mail" style="flex-shrink:0">
@@ -1933,6 +1968,7 @@ function loadSbom(){
 }
 function doSbom(){
   projData.sbom="loading"; renderProject();
+  glSbomTs=0;
   fetch("/api/gitlab/sbom",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project:projPath})})
     .then(r=>r.json()).then(j=>{ projData.sbom = j; renderProject(); }).catch(()=>{ projData.sbom={error:"errore di rete"}; renderProject(); });
 }
