@@ -641,6 +641,33 @@ poll 15s ─► metrics + poll_stats (48 h)
   `GET /api/ai/export?fmt=pdf|md[&id=N]`, `POST /api/ai/analyze` (admin).
 - La sonda resta **read-only**: legge `/proc`, `systemctl --failed`, `journalctl` (ultima ora) e i log apt.
 
+## Remediation notturna (gate di rischio)
+
+Tab **Notturna** del pannello Analisi AI. L'AI non scrive né esegue comandi: il collector sceglie da un
+**catalogo chiuso di playbook** (`remediation.py`), ognuno con pre-check → esecuzione → post-check sul
+server (`gpmon-action.py remediate <playbook> [unit]`).
+
+| Rischio | Playbook | Esecuzione |
+|---|---|---|
+| basso | `security-patches`, `ci-cleanup`, `builder-prune`, `journal-vacuum`, `reset-failed` | da solo di notte |
+| medio | `restart-unit`, `apt-upgrade` (esclusi Docker/containerd, kernel, Tailscale) | dopo **approva** in dashboard |
+| alto | `reboot` | mai: solo proposta |
+
+- **Notte** (`MON_REMEDIATE_HOUR`, default 3): un server alla volta, stop al primo errore, massimo N
+  azioni, interruttore generale e modalità simulazione nella tab. Poi ricalcola i KPI e accoda le
+  azioni a rischio medio/alto.
+- **Apprendimento**: 3 notti senza effetto sospendono il trigger per 7 giorni; un fallimento porta il
+  playbook ad approvazione per quel server finché un'esecuzione approvata non riesce.
+- **Registro manutenzioni**: eventi pianificati (esclusi da KPI, conteggiati a parte come "pianificati")
+  o già risolti; gli agenti li ricevono e il validatore scarta le loro azioni su quegli eventi, sugli
+  host sconosciuti e i comandi non riconosciuti come sola lettura. Un evento nuovo non coperto resta
+  visibile.
+- **Chiave dedicata** `ssh/remediate_ed25519` (`MON_REMEDIATE_KEY`), sul server:
+  `command="/usr/local/bin/gpmon-action.py --remediate-only",from="<IP collector>",no-pty,... <pubkey>`
+  — accetta solo `remediate <playbook>`; mai ssh/tailscaled/docker/rete/firewall.
+- **API** (admin per le POST): `GET /api/remediation`, `POST /api/remediation/run|config|decide`,
+  `POST /api/maintenance`, `POST /api/maintenance/delete`. Esiti anche nella mail del mattino.
+
 ## Report & Avvisi (email)
 
 - **Report giornaliero** (`tools/email-report.py`) HTML (tabelle ordinate, badge RAG, grafici a barre

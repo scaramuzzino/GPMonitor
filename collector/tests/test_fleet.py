@@ -148,7 +148,7 @@ class TestAgents(unittest.TestCase):
     def test_normalize_rejects_unknown_values(self):
         n = fa.normalize_agent({"stato": "boh", "azioni": [{"priorita": "urgentissima", "azione": "x"}, "junk", {}]})
         self.assertEqual(n["stato"], "attenzione")
-        self.assertEqual(n["azioni"], [{"priorita": "media", "host": "*", "azione": "x"}])
+        self.assertEqual(n["azioni"], [{"priorita": "media", "host": "*", "azione": "x", "playbook": None}])
 
     def test_rules_without_llm(self):
         res = fa.run_agents(self.kpis(), chat=None)

@@ -20,6 +20,8 @@ Azioni v1 (tutte reversibili, nessuna distruttiva):
   backup list                               (elenco snapshot del repo, JSON — sincrono)
   backup forget <id>                        (elimina uno snapshot + prune — sincrono)
   backup cancel                             (interrompe backup/snapshot in corso — sincrono)
+  remediate <playbook> [unit]               (catalogo chiuso, vedi remediation.py; con
+                                             --remediate-only e' l'unico dominio ammesso)
 """
 import json
 import os
@@ -70,6 +72,148 @@ def err(action, msg):
     print(json.dumps({"ok": False, "action": action, "error": str(msg)[:1000]}))
 
 
+# ---------------------------------------------------------------- REMEDIATION (playbook)
+# Catalogo chiuso: ogni playbook fa pre-check -> esecuzione -> post-check e stampa
+# {ok, action, changed, before, after, output}. Con --remediate-only (chiave dedicata
+# della remediation notturna) e' l'UNICO dominio accettato.
+UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:-]{0,95}$")
+UNIT_DENY = re.compile(r"^(ssh|sshd|tailscaled|docker|containerd|networking|systemd-networkd|"
+                       r"systemd-resolved|ufw|nftables|iptables|netfilter-persistent|dbus|systemd-journald)(\.service)?$")
+APT_HOLD = re.compile(r"^(docker-|containerd|linux-(image|headers|modules|generic|tools|signed)|tailscale)")
+APT_ENV = dict(os.environ, DEBIAN_FRONTEND="noninteractive", NEEDRESTART_MODE="l")
+APT_OPTS = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "-y", "-q"]
+
+
+def rem_out(action, ok_, changed, before, after, output):
+    print(json.dumps({"ok": bool(ok_), "action": action, "changed": bool(changed),
+                      "before": before, "after": after, "output": (output or "").strip()[-6000:]}))
+
+
+def _apt_busy():
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+        except Exception:
+            continue
+        exe = os.path.basename(cmd.split(" ", 1)[0])
+        if exe in ("apt-get", "apt", "dpkg") or (
+                "unattended-upgrade" in cmd and "unattended-upgrade-shutdown" not in cmd):
+            return True
+    return False
+
+
+def _wait_apt(max_s=600):
+    import time
+    t0 = time.time()
+    while _apt_busy() and time.time() - t0 < max_s:
+        time.sleep(15)
+    return not _apt_busy()
+
+
+def _upgradable():
+    rc, out = run(["apt", "list", "--upgradable"], timeout=120)
+    pk = []
+    for line in out.splitlines():
+        if "/" in line and "[upgradable" in line:
+            name, rest = line.split("/", 1)
+            pk.append((name, "-security" in rest.split(" ", 1)[0]))
+    return pk
+
+
+def _reboot_req():
+    return os.path.exists("/var/run/reboot-required")
+
+
+def _fs_pct(path):
+    st = os.statvfs(path)
+    tot = st.f_blocks * st.f_frsize
+    return round((tot - st.f_bavail * st.f_frsize) / tot * 100.0, 1) if tot else None
+
+
+def remediate(action, pb, arg):
+    if pb == "ping":
+        return rem_out(action, True, False, None, None, "ok")
+    if pb in ("security-patches", "apt-upgrade"):
+        if not _wait_apt():
+            return rem_out(action, False, False, None, None, "apt/dpkg occupato da oltre 10 minuti")
+        run(["apt-get", "update", "-qq"], timeout=600)
+        pk = _upgradable()
+        if pb == "security-patches":
+            sec = [n for n, s in pk if s]
+            before = {"security": len(sec), "upgradable": len(pk)}
+            if not sec:
+                return rem_out(action, True, False, before, before, "nessuna patch di sicurezza disponibile")
+            p = subprocess.run(["unattended-upgrade"], capture_output=True, text=True, timeout=3000, env=APT_ENV)
+            out = (p.stdout or "") + (p.stderr or "")
+            rc = p.returncode
+        else:
+            todo = [n for n, s in pk if not APT_HOLD.match(n)]
+            before = {"upgradable": len(pk), "candidati": len(todo), "esclusi": len(pk) - len(todo)}
+            if not todo:
+                return rem_out(action, True, False, before, before, "nessun pacchetto aggiornabile fuori dalle esclusioni")
+            p = subprocess.run(["apt-get", "install", "--only-upgrade"] + APT_OPTS + todo,
+                               capture_output=True, text=True, timeout=3000, env=APT_ENV)
+            out = (p.stdout or "") + (p.stderr or "")
+            rc = p.returncode
+        pk2 = _upgradable()
+        after = {"security": sum(1 for _, s in pk2 if s), "upgradable": len(pk2), "reboot_required": _reboot_req()}
+        changed = after["upgradable"] < before["upgradable"]
+        return rem_out(action, rc == 0, changed, before, after, out)
+    if pb == "ci-cleanup":
+        flt = ["--filter", "label=com.gitlab.gitlab-runner.managed=true"]
+        rc, out = run(["docker", "ps", "-aq", "--filter", "status=exited", "--filter", "status=created",
+                       "--filter", "status=dead"] + flt, timeout=30)
+        before = len([l for l in out.splitlines() if l.strip()])
+        if not before:
+            return rem_out(action, True, False, before, before, "nessun container CI fermo")
+        rc, out = run(["docker", "container", "prune", "-f", "--filter", "until=1h"] + flt, timeout=300)
+        rc2, o2 = run(["docker", "ps", "-aq", "--filter", "status=exited"] + flt, timeout=30)
+        after = len([l for l in o2.splitlines() if l.strip()])
+        return rem_out(action, rc == 0, after < before, before, after, out)
+    if pb == "builder-prune":
+        rc, root = run(["docker", "info", "-f", "{{.DockerRootDir}}"], timeout=30)
+        root = (root or "").strip() or "/var/lib/docker"
+        before = _fs_pct(root) if os.path.isdir(root) else None
+        if before is None or before < 80:
+            return rem_out(action, True, False, before, before, "disco di Docker (%s) sotto l'80%%" % root)
+        rc, out = run(["docker", "builder", "prune", "-f", "--filter", "until=168h"], timeout=1800)
+        after = _fs_pct(root)
+        return rem_out(action, rc == 0, (after or 0) < before, before, after, out)
+    if pb == "journal-vacuum":
+        def usage():
+            rc, o = run(["journalctl", "--disk-usage"], timeout=60)
+            m = re.search(r"take up ([\d.]+)([KMGT])", o or "")
+            return round(float(m.group(1)) * {"K": 1e-6, "M": 1e-3, "G": 1, "T": 1e3}[m.group(2)], 2) if m else None
+        before = usage()
+        if before is None or before < 2:
+            return rem_out(action, True, False, before, before, "journal sotto 2 GB")
+        rc, out = run(["journalctl", "--vacuum-size=1G"], timeout=600)
+        after = usage()
+        return rem_out(action, rc == 0, (after or 0) < before, before, after, out)
+    if pb in ("reset-failed", "restart-unit"):
+        if not arg or not UNIT_RE.match(arg) or UNIT_DENY.match(arg):
+            return rem_out(action, False, False, None, None, "unit non consentita")
+        rc, st = run(["systemctl", "is-failed", arg], timeout=20)
+        before = (st or "").strip()
+        if pb == "reset-failed":
+            if before != "failed":
+                return rem_out(action, True, False, before, before, "la unit non e' in stato failed")
+            rc, out = run(["systemctl", "reset-failed", arg], timeout=30)
+        else:
+            if not arg.endswith(".service") and "." in arg:
+                return rem_out(action, False, False, before, None, "solo unit .service")
+            rc, out = run(["systemctl", "restart", arg], timeout=120)
+        rc2, st2 = run(["systemctl", "is-active", arg], timeout=20)
+        rc3, f2 = run(["systemctl", "is-failed", arg], timeout=20)
+        after = (f2 or "").strip() if pb == "reset-failed" else (st2 or "").strip()
+        good = rc == 0 and (after != "failed" if pb == "reset-failed" else after == "active")
+        return rem_out(action, good, True, before, after, out)
+    return rem_out(action, False, False, None, None, "playbook non in catalogo")
+
+
 def main():
     raw = os.environ.get("SSH_ORIGINAL_COMMAND", "").strip()
     if not raw:
@@ -83,6 +227,12 @@ def main():
 
     domain = parts[0]
     action = raw
+
+    # ---- REMEDIATION: playbook dal catalogo chiuso ----
+    if domain == "remediate" and len(parts) in (2, 3):
+        return remediate(action, parts[1], parts[2] if len(parts) == 3 else None)
+    if "--remediate-only" in sys.argv:
+        return err(action, "chiave di remediation: solo 'remediate <playbook>'")
 
     # ---- DOCKER: restart/stop/start <container> ----
     if domain == "docker" and len(parts) == 3 and parts[1] in ("restart", "stop", "start"):

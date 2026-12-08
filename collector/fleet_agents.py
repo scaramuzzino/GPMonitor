@@ -31,27 +31,35 @@ _PRIOS = ("alta", "media", "bassa")
 BASE_RULES = (
     "Sei un agente SRE che analizza ogni giorno una flotta di server Linux. "
     "Usa SOLO i dati JSON forniti: non inventare numeri, host, eventi, nomi di unit o container. Cita i server per nome. "
-    "Se proponi un comando, deve essere un comando reale e standard (es. systemctl status <unit>, journalctl -u <unit>, apt list --upgradable) "
-    "con nomi presi dai dati; non inventare opzioni o filtri. "
+    "Non scrivere comandi shell: al massimo comandi di sola lettura standard (systemctl status <unit>, journalctl -u <unit>, "
+    "apt list --upgradable) con nomi presi dai dati. Se un intervento e' coperto da un playbook del 'catalogo_playbook', "
+    "indica il suo id nel campo playbook: lo esegue il sistema con i propri controlli di sicurezza. "
+    "Le 'annotazioni' di un server sono eventi noti (manutenzione pianificata o problema gia' risolto): "
+    "non proporre azioni su di essi e non trattarli come problemi aperti. "
     "Scrivi in italiano, frasi brevi e concrete. Un valore null significa 'dato non disponibile'. "
     "Non proporre azioni distruttive; le azioni devono essere verificabili e specifiche. "
     "Rispondi SOLO con un oggetto JSON valido, senza testo prima o dopo."
 )
 AGENT_SCHEMA = ('{"stato":"ok|attenzione|critico","sintesi":"max 2 frasi",'
                 '"evidenze":["fatto con numero e server", "..."],'
-                '"azioni":[{"priorita":"alta|media|bassa","host":"nome o *","azione":"..."}]}')
+                '"azioni":[{"priorita":"alta|media|bassa","host":"nome o *","azione":"...","playbook":"id del catalogo o null"}]}')
 COORD_SCHEMA = ('{"titolo":"max 10 parole","stato":"ok|attenzione|critico","sintesi":"3-4 frasi sullo stato della flotta, '
                 'su stabilità e resa e sugli automatismi","trend":"migliora|stabile|peggiora|n/d",'
-                '"azioni":[{"priorita":"alta|media|bassa","host":"nome o *","azione":"...","agente":"id agente"}]}')
+                '"azioni":[{"priorita":"alta|media|bassa","host":"nome o *","azione":"...","agente":"id agente","playbook":"id o null"}]}')
 
 
 # ---------------------------------------------------------------- input per agente
-def agent_input(agent_id, kpis):
+def agent_input(agent_id, kpis, ctx=None):
     sec = _SECTION[agent_id]
+    ctx = ctx or {}
+    ann = ctx.get("ann_agents") or {}
     hosts = []
     for h in kpis.get("hosts", []):
-        hosts.append({"host": h["host"], "online": h.get("online"), "giorni_osservati": h.get("days_observed"),
-                      "punteggio": h["scores"].get({"updates": "patch"}.get(sec, sec)), sec: h.get(sec)})
+        x = {"host": h["host"], "online": h.get("online"), "giorni_osservati": h.get("days_observed"),
+             "punteggio": h["scores"].get({"updates": "patch"}.get(sec, sec)), sec: h.get(sec)}
+        if ann.get(h["host"]):
+            x["annotazioni"] = ann[h["host"]]
+        hosts.append(x)
     fleet = kpis.get("fleet", {})
     keep = {
         "stability": ("availability_30d", "availability_7d", "outages_30d", "reboots_30d"),
@@ -61,12 +69,15 @@ def agent_input(agent_id, kpis):
     }[agent_id]
     f = {k: fleet.get(k) for k in keep}
     f["trend_ultimi_giorni"] = (fleet.get("trend") or [])[-7:]
-    return {"flotta": f, "server": hosts}
+    out = {"flotta": f, "server": hosts}
+    if ctx.get("catalog"):
+        out["catalogo_playbook"] = ctx["catalog"]
+    return out
 
 
 # ---------------------------------------------------------------- regole (fallback)
-def _act(prio, host, text):
-    return {"priorita": prio, "host": host, "azione": text}
+def _act(prio, host, text, playbook=None):
+    return {"priorita": prio, "host": host, "azione": text, "playbook": playbook}
 
 
 def rule_agent(agent_id, kpis):
@@ -93,7 +104,7 @@ def rule_agent(agent_id, kpis):
                 acts.append(_act("media", n, "controllare le unit fallite (systemctl --failed)"))
             if s.get("logind_errors_24h"):
                 bump("attenzione"); ev.append("%s errori logind nelle ultime 24 h" % n)
-                acts.append(_act("alta", n, "riavviare systemd-logind e verificare i login SSH"))
+                acts.append(_act("alta", n, "riavviare systemd-logind e verificare i login SSH", "restart-unit"))
             if s.get("oom_kills_7d"):
                 bump("attenzione"); ev.append("%s %d processi uccisi per memoria in 7 gg" % (n, s["oom_kills_7d"]))
         elif agent_id == "updates":
@@ -105,7 +116,7 @@ def rule_agent(agent_id, kpis):
             if u.get("reboot_required"):
                 bump("attenzione" if (u.get("reboot_pending_days") or 0) < 7 else "critico")
                 ev.append("%s riavvio richiesto da %d gg" % (n, u.get("reboot_pending_days") or 0))
-                acts.append(_act("media", n, "pianificare un riavvio in finestra di manutenzione"))
+                acts.append(_act("media", n, "pianificare un riavvio in finestra di manutenzione", "reboot"))
             for i in u.get("automation_issues") or []:
                 bump("attenzione"); ev.append("%s: %s" % (n, i))
             if u.get("automation") == "attenzione":
@@ -173,6 +184,8 @@ def _norm_actions(lst, with_agent=False):
         p = str(a.get("priorita", "media")).lower()
         x = {"priorita": p if p in _PRIOS else "media", "host": str(a.get("host") or "*")[:40],
              "azione": str(a["azione"])[:300]}
+        pb = a.get("playbook")
+        x["playbook"] = str(pb)[:40] if pb and str(pb).lower() not in ("null", "none", "") else None
         if with_agent:
             ag = str(a.get("agente") or "")
             x["agente"] = ag if ag in AGENT_IDS else ""
@@ -226,8 +239,17 @@ def make_chat(url, model, api_key="", verify_ssl=True, timeout=120, max_tokens=9
     return chat
 
 
-def run_agents(kpis, chat=None, log=None):
-    """Esegue i 4 agenti + coordinatore. Ritorna {agents, coordinator, ai_ok, errors}."""
+def _validate(res, kpis, ctx):
+    if not ctx or ctx.get("validate") is None:
+        return res
+    kept, dropped = ctx["validate"](res.get("azioni") or [])
+    res["azioni"], res["scartate"] = kept, dropped
+    return res
+
+
+def run_agents(kpis, chat=None, log=None, ctx=None):
+    """Esegue i 4 agenti + coordinatore. Ritorna {agents, coordinator, ai_ok, errors}.
+    ctx (opzionale): ann_agents, catalog, validate(azioni)->(tenute, scartate)."""
     agents, errors = {}, []
     for a in AGENTS:
         t0 = time.time()
@@ -236,7 +258,7 @@ def run_agents(kpis, chat=None, log=None):
             try:
                 msgs = [{"role": "system", "content": BASE_RULES + " Sei l'agente '%s': ti occupi di %s. Schema di risposta: %s"
                          % (a["name"], a["focus"], AGENT_SCHEMA)},
-                        {"role": "user", "content": json.dumps(agent_input(a["id"], kpis), ensure_ascii=False)}]
+                        {"role": "user", "content": json.dumps(agent_input(a["id"], kpis, ctx), ensure_ascii=False)}]
                 res = normalize_agent(parse_json_reply(chat(msgs)))
             except Exception as e:
                 errors.append("%s: %s" % (a["id"], str(e)[:160]))
@@ -244,6 +266,7 @@ def run_agents(kpis, chat=None, log=None):
                     log("agente %s: %s" % (a["id"], e))
         if res is None:
             res = rule_agent(a["id"], kpis)
+        res = _validate(res, kpis, ctx)
         res["ms"] = int((time.time() - t0) * 1000)
         agents[a["id"]] = res
     coord = None
@@ -251,7 +274,7 @@ def run_agents(kpis, chat=None, log=None):
         try:
             f = dict(kpis.get("fleet", {}))
             f["trend"] = (f.get("trend") or [])[-14:]
-            payload = {"flotta": f, "agenti": {k: {x: v[x] for x in ("stato", "sintesi", "evidenze", "azioni")}
+            payload = {"flotta": f, "catalogo_playbook": (ctx or {}).get("catalog"), "agenti": {k: {x: v[x] for x in ("stato", "sintesi", "evidenze", "azioni")}
                                                for k, v in agents.items()}}
             msgs = [{"role": "system", "content": BASE_RULES + " Sei il COORDINATORE: unisci le analisi degli agenti "
                      "(id: %s) in un briefing per il responsabile della flotta, con le azioni più importanti in ordine di "
@@ -262,5 +285,6 @@ def run_agents(kpis, chat=None, log=None):
             errors.append("coordinatore: %s" % str(e)[:160])
     if coord is None:
         coord = rule_coordinator(kpis, agents)
+    coord = _validate(coord, kpis, ctx)
     return {"agents": agents, "coordinator": coord,
             "ai_ok": bool(chat) and not errors, "errors": errors}

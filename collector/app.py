@@ -35,6 +35,7 @@ from urllib.parse import urlparse, parse_qs
 import fleet_agents
 import fleet_kpi
 import fleet_report
+import remediation
 from sai_engine import (
     SAI_WEIGHTS, SECURITY_THRESHOLDS, SAI_HYSTERESIS, SENSITIVE_PORTS,
     safe_rate as _safe_rate, baseline_values as _baseline_values,
@@ -68,6 +69,10 @@ INTERVAL = int(os.environ.get("MON_INTERVAL", "15"))
 RETENTION_H = int(os.environ.get("MON_RETENTION_HOURS", "48"))
 SSH_KEY = os.environ.get("MON_SSH_KEY", "/app/ssh/monitor_ed25519")
 ACTION_KEY = os.environ.get("MON_ACTION_KEY", "/app/ssh/action_ed25519")  # canale CONTROLLO (whitelist)
+# remediation notturna: chiave SEPARATA, lato host "gpmon-action.py --remediate-only" (solo playbook)
+REMEDIATE_KEY = os.environ.get("MON_REMEDIATE_KEY", "/app/ssh/remediate_ed25519")
+REM_HOUR = int(os.environ.get("MON_REMEDIATE_HOUR", "3"))            # ora locale della notturna
+CI_CONTAINER_RE = re.compile(r"^runner-[a-z0-9]+-project-\d+-concurrent-\d+")  # job GitLab Runner effimeri
 # GitLab: analisi codice/README/SBOM per progetto (clona da factory con token dedicato)
 GITLAB_URL = os.environ.get("MON_GITLAB_URL", "").replace("https://", "").replace("http://", "").strip("/")
 # scheduler: rigenera automaticamente metriche codice + SBOM/CVE di ogni progetto (cadenza giornaliera)
@@ -570,6 +575,29 @@ def init_db():
             )
         """)
         c.execute("CREATE INDEX IF NOT EXISTS idx_ai_reports_ts ON ai_reports(ts)")
+        # remediation notturna: registro manutenzioni, operazioni, apprendimento dei playbook
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS maintenance (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, host TEXT NOT NULL, day_from TEXT NOT NULL,
+                day_to TEXT, kind TEXT NOT NULL, scope TEXT NOT NULL, unit TEXT, note TEXT,
+                created_by TEXT, created_ts INTEGER
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS remediation_ops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, day TEXT NOT NULL, run_id TEXT,
+                host TEXT NOT NULL, playbook TEXT NOT NULL, arg TEXT, risk TEXT NOT NULL, source TEXT,
+                reason TEXT, status TEXT NOT NULL, motivo TEXT, decided_by TEXT, decided_ts INTEGER,
+                started INTEGER, duration_ms INTEGER, result_json TEXT
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_remediation_ops_ts ON remediation_ops(ts)")
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS playbook_learn (
+                playbook TEXT NOT NULL, host TEXT NOT NULL, data TEXT NOT NULL,
+                PRIMARY KEY (playbook, host)
+            )
+        """)
         # persistenza consolidata in SQLite (prima erano hosts.json / users.json)
         c.execute("""
             CREATE TABLE IF NOT EXISTS hosts (
@@ -982,8 +1010,10 @@ def persist(name, data):
     root = next((d for d in disks if d["target"] == "/"), (disks[0] if disks else None))
     sec = data.get("security") or {}
     conts = data.get("docker")
-    running = sum(1 for c in (conts or []) if c.get("state") == "running")
-    total = len(conts) if conts is not None else None
+    # i container dei job CI (GitLab Runner) nascono e muoiono di continuo: non contano come degrado
+    stable = [c for c in (conts or []) if not CI_CONTAINER_RE.match(c.get("name") or "")]
+    running = sum(1 for c in stable if c.get("state") == "running")
+    total = len(stable) if conts is not None else None
     # aggregati docker per lo storico: util CPU% (normalizzata sui core) e util MEM%
     dock_cpu = dock_mem = None
     if conts:
@@ -2038,6 +2068,74 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    def _remediation_post(self, path, b, user):
+        if path == "/api/remediation/run":
+            if _rem_state["running"]:
+                return 409, {"error": "remediation già in corso"}
+            threading.Thread(target=night_run, args=("manuale", bool(b.get("dry"))), daemon=True).start()
+            return 200, {"started": True}
+        if path == "/api/remediation/config":
+            cfg = rem_cfg()
+            for k in ("enabled", "auto_low", "dry_run"):
+                if k in b:
+                    cfg[k] = bool(b[k])
+            if "max_actions" in b:
+                cfg["max_actions"] = max(1, min(50, int(b["max_actions"] or 1)))
+            if "hour" in b:
+                cfg["hour"] = max(0, min(22, int(b["hour"] or 0)))
+            set_setting("remediation_cfg", json.dumps(cfg))
+            return 200, {"ok": True, "cfg": cfg}
+        if path == "/api/remediation/decide":
+            oid, dec = int(b.get("id") or 0), b.get("decision")
+            with db() as c:
+                r = c.execute("SELECT * FROM remediation_ops WHERE id=?", (oid,)).fetchone()
+            if not r:
+                return 404, {"error": "operazione non trovata"}
+            r = dict(r)
+            if r["status"] not in REM_OPEN:
+                return 400, {"error": "operazione già chiusa (%s)" % r["status"]}
+            now = int(time.time())
+            if dec == "reject":
+                rem_set(oid, status="rifiutata" if r["risk"] != "high" else "archiviata",
+                        decided_by=user["name"], decided_ts=now)
+                return 200, {"ok": True}
+            if r["risk"] == "high":
+                return 400, {"error": "rischio alto: mai eseguito da GPMonitor"}
+            if dec == "approve":
+                rem_set(oid, status="approvata", decided_by=user["name"], decided_ts=now)
+                return 200, {"ok": True}
+            if dec == "run":
+                if _rem_state["running"]:
+                    return 409, {"error": "remediation già in corso"}
+                rem_set(oid, decided_by=user["name"], decided_ts=now)
+                threading.Thread(target=_exec_now, args=(oid, user["name"]), daemon=True).start()
+                return 200, {"started": True}
+            return 400, {"error": "decisione non valida"}
+        if path == "/api/maintenance":
+            host = (b.get("host") or "*").strip()
+            df, dt = (b.get("day_from") or "").strip(), (b.get("day_to") or "").strip() or None
+            kind, scope = b.get("kind"), b.get("scope")
+            unit = (b.get("unit") or "").strip() or None
+            dre = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+            if host != "*" and not any(n == host for n, _ in HOSTS):
+                return 400, {"error": "server non valido"}
+            if not dre.match(df) or (dt and (not dre.match(dt) or dt < df)):
+                return 400, {"error": "date non valide (AAAA-MM-GG)"}
+            if kind not in remediation.KINDS or scope not in remediation.SCOPES:
+                return 400, {"error": "tipo o ambito non validi"}
+            if scope == "unit" and (not unit or not remediation.UNIT_RE.match(unit)):
+                return 400, {"error": "unit non valida"}
+            with db() as c:
+                c.execute("INSERT INTO maintenance (host,day_from,day_to,kind,scope,unit,note,created_by,created_ts) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)", (host, df, dt, kind, scope, unit,
+                                                         (b.get("note") or "")[:200], user["name"], int(time.time())))
+            return 200, {"ok": True, "maint": maint_rows()}
+        if path == "/api/maintenance/delete":
+            with db() as c:
+                c.execute("DELETE FROM maintenance WHERE id=?", (int(b.get("id") or 0),))
+            return 200, {"ok": True, "maint": maint_rows()}
+        return 404, {"error": "rotta sconosciuta"}
+
     def _hosts_list(self):
         return [{"name": n, "target": t, "descr": HOST_DESCR.get(n, ""),
                  "provider": HOST_PROVIDER.get(n, "")} for n, t in HOSTS]
@@ -2092,6 +2190,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/login")
             self.end_headers()
             return
+        if u.path == "/api/remediation":
+            return self._json(200, remediation_overview())
         if u.path == "/api/ai/overview":
             return self._json(200, {"kpis": compute_fleet_kpis(), "report": ai_report(),
                                     "state": dict(_ai_state),
@@ -2525,6 +2625,12 @@ class Handler(BaseHTTPRequestHandler):
             log_action(user["name"], host, action, res.get("ok"), res.get("output") or res.get("error"))
             return self._json(200, res)
 
+        if u.path.startswith("/api/remediation/") or u.path.startswith("/api/maintenance"):
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            b = self._read_json()
+            return self._json(*self._remediation_post(u.path, b, user))
+
         if u.path == "/api/ai/analyze":
             if user["role"] != "admin":
                 return self._json(403, {"error": "richiede admin"})
@@ -2908,6 +3014,9 @@ def compute_fleet_kpis():
     hk = {}
     with _lock:
         snap = {n: _latest.get(n) or {} for n in names}
+    ann = remediation.maint_by_host(maint_rows(), names)
+    for n in names:
+        remediation.apply_maintenance(by_host[n], ann[n])
     for n in names:
         d = snap[n]
         online = bool(d) and not d.get("error") and now - (d.get("ts") or 0) < max(180, INTERVAL * 10)
@@ -2917,6 +3026,9 @@ def compute_fleet_kpis():
         k["descr"] = HOST_DESCR.get(n, "")
         k["provider"] = HOST_PROVIDER.get(n, "")
         k["probe_v"] = d.get("v")
+        k["annotations"] = remediation.annotations_for_agents(ann[n], since)
+        k["residual"] = sorted(remediation.residual_scopes(by_host[n][-30:], ann[n]))
+        k["stability"]["reboots_planned_30d"] = sum(x.get("reboots_planned") or 0 for x in by_host[n][-30:])
         hk[n] = k
     return {"ts": now, "day": local_day(now), "hosts": [hk[n] for n in names],
             "fleet": fleet_kpi.fleet_kpis(hk, series)}
@@ -2938,7 +3050,8 @@ def ai_run(trigger="manual"):
         rollup_all()
         k = compute_fleet_kpis()
         chat = _ai_chat()
-        res = fleet_agents.run_agents(k, chat, log=lambda m: print("[ai] " + m[:200], flush=True))
+        res = fleet_agents.run_agents(k, chat, log=lambda m: print("[ai] " + m[:200], flush=True),
+                                      ctx=_agents_ctx(k))
         status = "ai" if res["ai_ok"] else ("regole" if not chat else "parziale")
         with db() as c:
             c.execute("INSERT INTO ai_reports (ts,day,trigger,status,model,duration_ms,kpi_json,result_json) "
@@ -2954,6 +3067,227 @@ def ai_run(trigger="manual"):
     finally:
         _ai_state["running"] = False
         _ai_lock.release()
+
+
+def _agents_ctx(k):
+    """Contesto per gli agenti: annotazioni, catalogo playbook e validatore delle azioni."""
+    names = [h["host"] for h in k.get("hosts", [])]
+    ann = remediation.maint_by_host(maint_rows(), names)
+    now = int(time.time())
+    planned = {(x["host"], x["playbook"]) for x in remediation.plan(k, ann, learn_load(), now, local_day(now))}
+    residual = {h["host"]: set(h.get("residual") or []) for h in k.get("hosts", [])}
+    return {"ann_agents": {h["host"]: h.get("annotations") for h in k.get("hosts", []) if h.get("annotations")},
+            "catalog": [{"id": p["id"], "titolo": p["title"], "rischio": remediation.RISK_LABEL[p["risk"]],
+                         "quando": p["trigger"]} for p in remediation.CATALOG],
+            "validate": lambda acts: remediation.validate_actions(acts, names, ann, planned, residual)}
+
+
+# ---------------------------------------------------------------- remediation notturna
+_rem_lock = threading.Lock()
+_rem_state = {"running": False, "started": None, "trigger": None, "dry": False, "current": None, "last_error": None}
+REM_DEFAULTS = {"enabled": True, "auto_low": True, "dry_run": False, "max_actions": 12, "hour": REM_HOUR}
+REM_OPEN = ("in_attesa", "approvata", "proposta")
+
+
+def _kv_get(k):
+    with db() as c:
+        r = c.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+    return r["v"] if r else None
+
+
+def rem_cfg():
+    try:
+        d = json.loads(_kv_get("remediation_cfg") or "{}")
+    except Exception:
+        d = {}
+    return dict(REM_DEFAULTS, **{k: v for k, v in d.items() if k in REM_DEFAULTS})
+
+
+def maint_rows():
+    try:
+        with db() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM maintenance ORDER BY day_from DESC, id DESC")]
+    except Exception:
+        return []
+
+
+def learn_load():
+    try:
+        with db() as c:
+            return {(r["playbook"], r["host"]): json.loads(r["data"]) for r in c.execute("SELECT * FROM playbook_learn")}
+    except Exception:
+        return {}
+
+
+def learn_save(pb, host, e):
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO playbook_learn (playbook,host,data) VALUES (?,?,?)", (pb, host, json.dumps(e)))
+
+
+def rem_insert(run_id, x, status, motivo=""):
+    with db() as c:
+        cur = c.execute(
+            "INSERT INTO remediation_ops (ts,day,run_id,host,playbook,arg,risk,source,reason,status,motivo) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (int(time.time()), local_day(), run_id, x["host"], x["playbook"], x.get("arg"), x["risk"],
+             x.get("source") or "regole", x.get("reason") or "", status, motivo))
+        return cur.lastrowid
+
+
+def rem_set(oid, **kw):
+    with db() as c:
+        c.execute("UPDATE remediation_ops SET %s WHERE id=?" % ",".join("%s=?" % k for k in kw),
+                  list(kw.values()) + [oid])
+
+
+def run_remediation(target, playbook, arg=None, timeout=3300):
+    """Esegue un playbook via la chiave di remediation (lato host: gpmon-action.py --remediate-only)."""
+    p = remediation.BY_ID.get(playbook)
+    if not p or p["risk"] == "high":
+        return {"ok": False, "error": "playbook non eseguibile"}
+    if arg is not None and not remediation.UNIT_RE.match(arg):
+        return {"ok": False, "error": "argomento non valido"}
+    cmd = ["ssh", "-i", REMEDIATE_KEY, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+           "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=%s" % KNOWN_HOSTS,
+           "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30", "-o", "PreferredAuthentications=publickey",
+           target, "remediate %s%s" % (playbook, (" " + arg) if arg else "")]
+    pr = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    out = (pr.stdout or "").strip()
+    try:
+        return json.loads(out.splitlines()[-1])
+    except Exception:
+        return {"ok": False, "error": (pr.stderr or out or "errore ssh").strip()[:500]}
+
+
+def _exec_op(oid, x, actor):
+    target = next((t for n, t in HOSTS if n == x["host"]), None)
+    t0 = time.time()
+    rem_set(oid, status="in_corso", started=int(t0))
+    _rem_state["current"] = "%s · %s" % (x["host"], x["playbook"])
+    try:
+        res = run_remediation(target, x["playbook"], x.get("arg")) if target else {"ok": False, "error": "server non trovato"}
+    except Exception as e:
+        res = {"ok": False, "error": str(e)[:300]}
+    ms = int((time.time() - t0) * 1000)
+    st = "fallita" if not res.get("ok") else ("eseguita" if res.get("changed") else "nessun_effetto")
+    rem_set(oid, status=st, duration_ms=ms, result_json=json.dumps(res)[:20000],
+            motivo=(res.get("error") or res.get("output") or "")[-300:] if st == "fallita" else "")
+    key = (x["playbook"], x["host"])
+    e = remediation.learn_update(learn_load().get(key), st, ms, int(time.time()),
+                                 remediation.BY_ID[x["playbook"]].get("suppress", True))
+    learn_save(key[0], key[1], e)
+    log_action(actor, x["host"], "remediate %s%s" % (x["playbook"], (" " + x["arg"]) if x.get("arg") else ""),
+               res.get("ok"), res.get("output") or res.get("error"))
+    _rem_state["current"] = None
+    return st
+
+
+def night_run(trigger="notturna", dry=None):
+    """Fase 1: playbook a rischio basso (automatici) + quelli approvati, un server alla volta,
+    stop al primo errore, limite per notte. Fase 2: dai KPI aggiornati, accoda le azioni a rischio
+    medio (in attesa di approvazione) e alto (solo proposta)."""
+    if not _rem_lock.acquire(blocking=False):
+        return False
+    cfg = rem_cfg()
+    dry = cfg["dry_run"] if dry is None else bool(dry)
+    run_id = "%s-%d" % (trigger, int(time.time()))
+    _rem_state.update(running=True, started=int(time.time()), trigger=trigger, dry=dry, last_error=None)
+    try:
+        rollup_all()
+        k = compute_fleet_kpis()
+        now = int(time.time())
+        names = [n for n, _ in HOSTS]
+        ann = remediation.maint_by_host(maint_rows(), names)
+        cands = remediation.plan(k, ann, learn_load(), now, local_day(now))
+        with db() as c:
+            approved = [dict(r) for r in c.execute("SELECT * FROM remediation_ops WHERE status='approvata' ORDER BY id")]
+        todo = [(x, None) for x in cands if x["risk"] == "low"] + [(r, r["id"]) for r in approved]
+        n_exec, halted = 0, None
+        for x, oid in todo:
+            is_appr = oid is not None
+            if not cfg["enabled"] or (not is_appr and not cfg["auto_low"]):
+                if not is_appr:
+                    rem_insert(run_id, x, "saltata", "automatismo disattivato in Config")
+                continue
+            if halted or n_exec >= int(cfg["max_actions"]) or dry:
+                why = ("simulazione" if dry else "sequenza fermata dopo l'errore su %s" % halted if halted
+                       else "limite di %s azioni per notte" % cfg["max_actions"])
+                if not is_appr:
+                    rem_insert(run_id, x, "simulata" if dry else "saltata", why)
+                continue
+            if is_appr:
+                rem_set(oid, run_id=run_id)
+            else:
+                oid = rem_insert(run_id, x, "pianificata")
+            st = _exec_op(oid, x, "notturna" if trigger == "notturna" else "remediation")
+            n_exec += 1
+            if st == "fallita":
+                halted = x["host"]
+        if n_exec and not dry:
+            time.sleep(45)  # la sonda rilegge lo stato aggiornato
+            k = compute_fleet_kpis()
+        cands2 = [x for x in remediation.plan(k, ann, learn_load(), int(time.time()), local_day())
+                  if x["risk"] != "low"]
+        with db() as c:
+            open_ = {(r["host"], r["playbook"], r["arg"]): dict(r) for r in c.execute(
+                "SELECT * FROM remediation_ops WHERE status IN ('in_attesa','proposta')")}
+        keys = set()
+        for x in cands2:
+            key = (x["host"], x["playbook"], x.get("arg"))
+            keys.add(key)
+            if dry:
+                rem_insert(run_id, x, "simulata", "rischio %s: %s" % (remediation.RISK_LABEL[x["risk"]],
+                           "richiederebbe approvazione" if x["risk"] == "medium" else "solo proposta"))
+            elif key in open_:
+                rem_set(open_[key]["id"], reason=x["reason"], ts=int(time.time()), risk=x["risk"])
+            else:
+                rem_insert(run_id, x, "in_attesa" if x["risk"] == "medium" else "proposta")
+        if not dry:
+            for key, r in open_.items():
+                if key not in keys:
+                    rem_set(r["id"], status="superata", motivo="condizione non più presente")
+        if trigger == "notturna":
+            set_setting("rem_last_night", local_day())
+        print("[rem] %s %s: %d eseguite%s" % (trigger, "simulazione" if dry else "reale", n_exec,
+                                              (", fermata su " + halted) if halted else ""), flush=True)
+        return True
+    except Exception as e:
+        _rem_state["last_error"] = str(e)[:200]
+        print("[rem] errore:", str(e)[:300], flush=True)
+        return False
+    finally:
+        _rem_state.update(running=False, current=None)
+        _rem_lock.release()
+
+
+def _exec_now(oid, actor):
+    if not _rem_lock.acquire(blocking=False):
+        return
+    _rem_state.update(running=True, started=int(time.time()), trigger="manuale", dry=False)
+    try:
+        with db() as c:
+            r = dict(c.execute("SELECT * FROM remediation_ops WHERE id=?", (oid,)).fetchone())
+        _exec_op(oid, r, actor)
+    except Exception as e:
+        _rem_state["last_error"] = str(e)[:200]
+    finally:
+        _rem_state.update(running=False, current=None)
+        _rem_lock.release()
+
+
+def remediation_overview(limit=400):
+    with db() as c:
+        ops = [dict(r) for r in c.execute("SELECT * FROM remediation_ops ORDER BY id DESC LIMIT ?", (limit,))]
+    for o in ops:
+        try:
+            o["result"] = json.loads(o.pop("result_json") or "null")
+        except Exception:
+            o["result"] = None
+    return {"cfg": rem_cfg(), "state": dict(_rem_state), "last_night": _kv_get("rem_last_night"),
+            "catalog": [dict(p, risk_label=remediation.RISK_LABEL[p["risk"]]) for p in remediation.CATALOG],
+            "ops": ops, "learn": [{"playbook": k[0], "host": k[1], **v} for k, v in learn_load().items()],
+            "maint": maint_rows(), "hosts": [n for n, _ in HOSTS],
+            "scopes": remediation.SCOPES, "kinds": remediation.KINDS}
 
 
 def _report_meta(r):
@@ -2997,6 +3331,10 @@ def ai_loop():
         try:
             rollup_all()
             now = datetime.now(LOCAL_TZ)
+            rc = rem_cfg()
+            if rc["enabled"] and rc["hour"] <= now.hour < rc["hour"] + 2 \
+                    and _kv_get("rem_last_night") != local_day():
+                night_run("notturna")
             if now.hour >= AI_HOUR:
                 with db() as c:
                     done = c.execute("SELECT 1 FROM ai_reports WHERE day=? AND trigger='daily'",

@@ -197,6 +197,44 @@ def ai_section(c):
     return "".join(P)
 
 
+NIGHT_LABEL = {"eseguita": "eseguite", "nessun_effetto": "senza effetto", "fallita": "fallite", "saltata": "saltate",
+               "simulata": "simulate", "in_attesa": "in attesa di approvazione", "proposta": "solo proposta"}
+
+
+def night_section(c):
+    """Remediation notturna delle ultime 20 h (tabella remediation_ops), se presente."""
+    try:
+        rows = [dict(r) for r in c.execute(
+            "select * from remediation_ops where ts > ? or status in ('in_attesa','approvata','proposta') "
+            "order by id", (int(time.time()) - 20 * 3600,)).fetchall()]
+    except sqlite3.OperationalError:
+        return ""
+    if not rows:
+        return ""
+    cnt = {}
+    for r in rows:
+        cnt[r["status"]] = cnt.get(r["status"], 0) + 1
+    col = RED if cnt.get("fallita") else AMBER if cnt.get("in_attesa") else GREEN
+    head = " &middot; ".join(f"{v} {NIGHT_LABEL.get(k, k)}" for k, v in cnt.items())
+    P = [f'<div style="border:1px solid #e3e8ee;border-left:4px solid {col};border-radius:6px;padding:10px 14px;margin:0 0 14px">'
+         f'<div style="font-size:14px;font-weight:bold">Remediation notturna</div>'
+         f'<div style="font-size:11px;color:{GREY};margin:2px 0 6px">{head} &middot; dettagli in dashboard &rarr; Analisi AI &rarr; Notturna</div>'
+         '<ul style="margin:6px 0 0 18px;padding:0;font-size:12px">']
+    order = {"fallita": 0, "in_attesa": 1, "eseguita": 2, "proposta": 3}
+    for r in sorted(rows, key=lambda r: order.get(r["status"], 9))[:14]:
+        pc = {"fallita": RED, "in_attesa": AMBER, "eseguita": GREEN}.get(r["status"], GREY)
+        try:
+            res = json.loads(r.get("result_json") or "null") or {}
+        except Exception:
+            res = {}
+        extra = r.get("motivo") or (f'prima {res.get("before")} &rarr; dopo {res.get("after")}' if res.get("before") is not None else "")
+        P.append(f'<li>{badge(esc(NIGHT_LABEL.get(r["status"], r["status"])).upper(), pc)} <b>{esc(r["host"])}</b> '
+                 f'&mdash; {esc(r["playbook"])}{(" " + esc(r["arg"])) if r.get("arg") else ""}'
+                 f'<span style="color:{GREY}"> &middot; {esc(extra)[:160]}</span></li>')
+    P.append('</ul></div>')
+    return "".join(P)
+
+
 def build():
     c = sqlite3.connect(DB, timeout=15); c.row_factory = sqlite3.Row
     try:
@@ -229,6 +267,7 @@ def build():
     P.append('<div style="border:1px solid #e3e8ee;border-top:0;border-radius:0 0 8px 8px;padding:16px 18px">')
 
     P.append(ai_section(c))
+    P.append(night_section(c))
 
     # ---- Riepilogo con RAG + barre
     P.append('<div style="font-size:14px;font-weight:bold;margin:2px 0 8px">Riepilogo</div>')
