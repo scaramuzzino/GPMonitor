@@ -18,6 +18,23 @@ def host(name, **kw):
     return h
 
 
+class GateTest(unittest.TestCase):
+    def test_defaults_and_overrides(self):
+        self.assertEqual(R.gate("security-patches"), "auto")
+        self.assertEqual(R.gate("apt-upgrade"), "approval")
+        self.assertEqual(R.gate("reboot"), "approval")
+        self.assertEqual(R.gate("reboot", {"reboot": "auto"}), "auto")
+        self.assertEqual(R.gate("ci-cleanup", {"ci-cleanup": "off"}), "off")
+        self.assertEqual(R.gate("ci-cleanup", {"ci-cleanup": "bogus"}), "auto")
+        self.assertEqual(R.gate("ci-cleanup", None, {"escalated": True}), "approval")
+
+    def test_reboots_last_self_host_last(self):
+        xs = [{"host": "G2", "playbook": "reboot"}, {"host": "G1", "playbook": "reboot"},
+              {"host": "G3", "playbook": "security-patches"}, {"host": "G4", "playbook": "reboot"}]
+        got = [(x["host"], x["playbook"]) for x in R.exec_order(xs, "G2")]
+        self.assertEqual(got, [("G3", "security-patches"), ("G1", "reboot"), ("G4", "reboot"), ("G2", "reboot")])
+
+
 class PlanTest(unittest.TestCase):
     def test_candidates_and_risks(self):
         k = {"hosts": [host("A", updates={"upgradable": 3, "reboot_required": True}),

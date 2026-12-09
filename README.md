@@ -647,15 +647,24 @@ Tab **Notturna** del pannello Analisi AI. L'AI non scrive né esegue comandi: il
 **catalogo chiuso di playbook** (`remediation.py`), ognuno con pre-check → esecuzione → post-check sul
 server (`gpmon-action.py remediate <playbook> [unit]`).
 
-| Rischio | Playbook | Esecuzione |
+| Rischio | Playbook | Gate di default |
 |---|---|---|
-| basso | `security-patches`, `ci-cleanup`, `builder-prune`, `journal-vacuum`, `reset-failed` | da solo di notte |
-| medio | `restart-unit`, `apt-upgrade` (esclusi Docker/containerd, kernel, Tailscale) | dopo **approva** in dashboard |
-| alto | `reboot` | mai: solo proposta |
+| basso | `security-patches`, `ci-cleanup`, `builder-prune`, `journal-vacuum`, `reset-failed` | automatico di notte |
+| medio | `restart-unit`, `apt-upgrade` (esclusi Docker/containerd, kernel, Tailscale) | con approvazione |
+| alto | `reboot` | con approvazione |
+
+- **Gate per playbook**: nella sottotab Playbook ogni playbook è *automatico di notte*, *con
+  approvazione* o *disattivato*. Le operazioni approvate partono la notte successiva, oppure subito
+  con **esegui ora** / **esegui gli approvati ora**; **approva tutti** approva quelle in attesa.
+- **Riavvii**: dopo tutti gli altri playbook, un server alla volta; si passa al successivo solo quando
+  il server ha un nuovo `boot_id` e i container con restart policy sono di nuovo su (timeout 20 min,
+  stop al primo errore). Il server che ospita il monitor va per ultimo (`MON_SELF_HOST` o rilevato
+  dal `boot_id`); al riavvio il monitor riprende e chiude l'operazione. Il runner rifiuta il riavvio
+  se il server è su da meno di 10 minuti o se apt/dpkg è in corso.
 
 - **Notte** (`MON_REMEDIATE_HOUR`, default 3): un server alla volta, stop al primo errore, massimo N
   azioni, interruttore generale e modalità simulazione nella tab. Poi ricalcola i KPI e accoda le
-  azioni a rischio medio/alto.
+  azioni con gate *con approvazione*.
 - **Apprendimento**: 3 notti senza effetto sospendono il trigger per 7 giorni; un fallimento porta il
   playbook ad approvazione per quel server finché un'esecuzione approvata non riesce.
 - **Registro manutenzioni**: eventi pianificati (esclusi da KPI, conteggiati a parte come "pianificati")

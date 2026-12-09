@@ -29,6 +29,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 GITLAB_SERVICES = {"puma", "sidekiq", "nginx", "gitaly", "redis", "postgresql",
                    "gitlab-workhorse", "gitlab-kas", "logrotate"}
@@ -133,9 +134,58 @@ def _fs_pct(path):
     return round((tot - st.f_bavail * st.f_frsize) / tot * 100.0, 1) if tot else None
 
 
+def _boot_id():
+    try:
+        return open("/proc/sys/kernel/random/boot_id").read().strip()
+    except Exception:
+        return None
+
+
+def _uptime():
+    try:
+        return int(float(open("/proc/uptime").read().split()[0]))
+    except Exception:
+        return None
+
+
+def _containers():
+    try:
+        rc, out = run(["docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}"], timeout=30)
+    except Exception:
+        return None
+    if rc != 0:
+        return None
+    rows = [l.split("\t", 1) for l in out.splitlines() if "\t" in l]
+    down = []
+    for n, s in rows:
+        if s != "running":
+            rc2, pol = run(["docker", "inspect", "-f", "{{.HostConfig.RestartPolicy.Name}}", n], timeout=15)
+            if (pol or "").strip() in ("always", "unless-stopped"):
+                down.append(n)
+    return {"running": sum(1 for _, s in rows if s == "running"), "down": sorted(down)}
+
+
+def _state():
+    c = _containers() or {}
+    return {"boot_id": _boot_id(), "uptime_s": _uptime(), "kernel": os.uname().release,
+            "reboot_required": _reboot_req(), "containers_running": c.get("running"),
+            "containers_down": c.get("down")}
+
+
 def remediate(action, pb, arg):
     if pb == "ping":
         return rem_out(action, True, False, None, None, "ok")
+    if pb == "boot-status":
+        return rem_out(action, True, False, None, _state(), "ok")
+    if pb == "reboot":
+        before = _state()
+        if (before["uptime_s"] or 0) < 600:
+            return rem_out(action, False, False, before, None, "avviato da meno di 10 minuti: riavvio rifiutato")
+        if _apt_busy():
+            return rem_out(action, False, False, before, None, "apt/dpkg in corso: riavvio rinviato")
+        rc, out = run(["systemd-run", "--on-active=15", "--unit=gpmon-reboot-%d" % int(time.time()),
+                       "/bin/systemctl", "reboot"], timeout=30)
+        return rem_out(action, rc == 0, rc == 0, before, None, (out or "").strip() or "riavvio programmato tra 15 s")
     if pb in ("security-patches", "apt-upgrade"):
         if not _wait_apt():
             return rem_out(action, False, False, None, None, "apt/dpkg occupato da oltre 10 minuti")

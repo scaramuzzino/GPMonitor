@@ -5,8 +5,9 @@ Remediation notturna con gate di sicurezza — funzioni pure, testabili senza DB
 - Catalogo CHIUSO di playbook: l'AI non scrive comandi, puo' solo indicare un id.
   Ogni playbook e' implementato lato host (gpmon-action.py --remediate-only) con
   pre-check, esecuzione e post-check; qui si decide SOLO se e quando proporlo.
-- Gate per rischio: low = automatico di notte; medium = solo dopo approvazione;
-  high = mai automatico (solo proposta).
+- Gate per playbook (configurabile): auto = di notte senza approvazione; approval = solo dopo
+  approvazione; off = disattivato. Default: rischio basso auto, medio/alto con approvazione.
+  Un fallimento riporta un playbook auto ad approvazione su quell'host.
 - Registro manutenzioni: eventi pianificati o gia' risolti esclusi dai KPI e dalle
   azioni (anti falsi positivi).
 - Apprendimento: ogni esito aggiorna le statistiche del playbook per host; i trigger
@@ -41,10 +42,36 @@ CATALOG = [
      "descr": "Aggiorna i pacchetti rimasti, esclusi Docker/containerd, kernel e Tailscale. Nessun riavvio.",
      "trigger": "pacchetti aggiornabili dopo le patch di sicurezza"},
     {"id": "reboot", "risk": "high", "title": "Riavvio del server",
-     "descr": "Mai automatico: solo proposta da pianificare.", "trigger": "riavvio richiesto"},
+     "descr": "systemctl reboot programmato (15 s). Un server alla volta: si passa al successivo solo quando "
+              "e' tornato su con i container; il server del monitor per ultimo.", "trigger": "riavvio richiesto"},
 ]
 BY_ID = {p["id"]: p for p in CATALOG}
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:-]{0,95}$")
+
+GATE_MODES = ("auto", "approval", "off")
+GATE_LABEL = {"auto": "automatico di notte", "approval": "con approvazione", "off": "disattivato"}
+
+
+def default_gate(pb):
+    return "auto" if BY_ID[pb]["risk"] == "low" else "approval"
+
+
+def gate(pb, gates=None, learn_entry=None):
+    g = (gates or {}).get(pb)
+    if g not in GATE_MODES:
+        g = default_gate(pb)
+    if g == "auto" and (learn_entry or {}).get("escalated"):
+        g = "approval"
+    return g
+
+
+def exec_order(items, self_host=None):
+    """Riavvii dopo tutti gli altri playbook, il server del monitor per ultimo (ordine stabile)."""
+    def k(x):
+        rb = x["playbook"] == "reboot"
+        return (rb, rb and x["host"] == self_host)
+    return sorted(items, key=k)
+
 
 NOOP_SUSPEND = 3          # notti consecutive senza effetto -> trigger sospeso
 SUSPEND_DAYS = 7

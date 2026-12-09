@@ -2072,7 +2072,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/remediation/run":
             if _rem_state["running"]:
                 return 409, {"error": "remediation già in corso"}
-            threading.Thread(target=night_run, args=("manuale", bool(b.get("dry"))), daemon=True).start()
+            threading.Thread(target=night_run, args=("manuale", bool(b.get("dry")), bool(b.get("approved_only"))),
+                             daemon=True).start()
             return 200, {"started": True}
         if path == "/api/remediation/config":
             cfg = rem_cfg()
@@ -2083,10 +2084,21 @@ class Handler(BaseHTTPRequestHandler):
                 cfg["max_actions"] = max(1, min(50, int(b["max_actions"] or 1)))
             if "hour" in b:
                 cfg["hour"] = max(0, min(22, int(b["hour"] or 0)))
+            if isinstance(b.get("gates"), dict):
+                g = dict(cfg.get("gates") or {})
+                for pb, mode in b["gates"].items():
+                    if pb in remediation.BY_ID and mode in remediation.GATE_MODES:
+                        g[pb] = mode
+                cfg["gates"] = g
             set_setting("remediation_cfg", json.dumps(cfg))
             return 200, {"ok": True, "cfg": cfg}
         if path == "/api/remediation/decide":
             oid, dec = int(b.get("id") or 0), b.get("decision")
+            if dec == "approve_all":
+                with db() as c:
+                    n = c.execute("UPDATE remediation_ops SET status='approvata', decided_by=?, decided_ts=? "
+                                  "WHERE status IN ('in_attesa','proposta')", (user["name"], int(time.time()))).rowcount
+                return 200, {"ok": True, "approved": n}
             with db() as c:
                 r = c.execute("SELECT * FROM remediation_ops WHERE id=?", (oid,)).fetchone()
             if not r:
@@ -2099,8 +2111,6 @@ class Handler(BaseHTTPRequestHandler):
                 rem_set(oid, status="rifiutata" if r["risk"] != "high" else "archiviata",
                         decided_by=user["name"], decided_ts=now)
                 return 200, {"ok": True}
-            if r["risk"] == "high":
-                return 400, {"error": "rischio alto: mai eseguito da GPMonitor"}
             if dec == "approve":
                 rem_set(oid, status="approvata", decided_by=user["name"], decided_ts=now)
                 return 200, {"ok": True}
@@ -3085,7 +3095,8 @@ def _agents_ctx(k):
 # ---------------------------------------------------------------- remediation notturna
 _rem_lock = threading.Lock()
 _rem_state = {"running": False, "started": None, "trigger": None, "dry": False, "current": None, "last_error": None}
-REM_DEFAULTS = {"enabled": True, "auto_low": True, "dry_run": False, "max_actions": 12, "hour": REM_HOUR}
+REM_DEFAULTS = {"enabled": True, "auto_low": True, "dry_run": False, "max_actions": 12, "hour": REM_HOUR, "gates": {}}
+SELF_HOST = os.environ.get("MON_SELF_HOST", "").strip()
 REM_OPEN = ("in_attesa", "approvata", "proposta")
 
 
@@ -3142,8 +3153,7 @@ def rem_set(oid, **kw):
 
 def run_remediation(target, playbook, arg=None, timeout=3300):
     """Esegue un playbook via la chiave di remediation (lato host: gpmon-action.py --remediate-only)."""
-    p = remediation.BY_ID.get(playbook)
-    if not p or p["risk"] == "high":
+    if playbook != "boot-status" and playbook not in remediation.BY_ID:
         return {"ok": False, "error": "playbook non eseguibile"}
     if arg is not None and not remediation.UNIT_RE.match(arg):
         return {"ok": False, "error": "argomento non valido"}
@@ -3159,15 +3169,76 @@ def run_remediation(target, playbook, arg=None, timeout=3300):
         return {"ok": False, "error": (pr.stderr or out or "errore ssh").strip()[:500]}
 
 
+def _target(host):
+    return next((t for n, t in HOSTS if n == host), None)
+
+
+def _await_reboot(target, before, first_wait=60, limit=1200):
+    """Dopo 'remediate reboot': attende il nuovo boot e il ritorno dei container con restart policy."""
+    t0, last = time.time(), None
+    time.sleep(first_wait)
+    while time.time() - t0 < limit:
+        try:
+            r = run_remediation(target, "boot-status", timeout=40)
+        except Exception:
+            r = {}
+        a = r.get("after") if r.get("ok") else None
+        if a and a.get("boot_id") and a["boot_id"] != before.get("boot_id"):
+            last = a
+            new_down = sorted(set(a.get("containers_down") or []) - set(before.get("containers_down") or []))
+            if not new_down:
+                return {"ok": True, "changed": True, "before": before, "after": a,
+                        "output": "riavviato e tornato su dopo %d s · kernel %s · %s container in esecuzione (prima %s)"
+                                  % (int(time.time() - t0), a.get("kernel"), a.get("containers_running"),
+                                     before.get("containers_running"))}
+        time.sleep(15)
+    if last:
+        nd = sorted(set(last.get("containers_down") or []) - set(before.get("containers_down") or []))
+        return {"ok": False, "changed": True, "before": before, "after": last,
+                "error": "tornato su ma container non ripartiti: " + ", ".join(nd)}
+    return {"ok": False, "changed": False, "before": before, "after": None,
+            "error": "server non tornato raggiungibile entro %d min" % (limit // 60)}
+
+
+def _local_boot_id():
+    try:
+        return open("/proc/sys/kernel/random/boot_id").read().strip()
+    except Exception:
+        return None
+
+
+def _self_host():
+    """Server che ospita il monitor: MON_SELF_HOST o stesso boot_id del kernel del container."""
+    if SELF_HOST:
+        return SELF_HOST
+    bid = _local_boot_id()
+    for n, t in HOSTS:
+        try:
+            a = (run_remediation(t, "boot-status", timeout=30) or {}).get("after") or {}
+        except Exception:
+            continue
+        if bid and a.get("boot_id") == bid:
+            return n
+    return None
+
+
 def _exec_op(oid, x, actor):
-    target = next((t for n, t in HOSTS if n == x["host"]), None)
+    target = _target(x["host"])
     t0 = time.time()
     rem_set(oid, status="in_corso", started=int(t0))
     _rem_state["current"] = "%s · %s" % (x["host"], x["playbook"])
     try:
         res = run_remediation(target, x["playbook"], x.get("arg")) if target else {"ok": False, "error": "server non trovato"}
+        if x["playbook"] == "reboot" and res.get("ok"):
+            rem_set(oid, result_json=json.dumps(res)[:20000])  # se il riavvio e' del server del monitor: ripresa al boot
+            _rem_state["current"] = "%s · attesa ritorno dopo il riavvio" % x["host"]
+            res = _await_reboot(target, res.get("before") or {})
     except Exception as e:
         res = {"ok": False, "error": str(e)[:300]}
+    return _finish_op(oid, x, res, t0, actor)
+
+
+def _finish_op(oid, x, res, t0, actor):
     ms = int((time.time() - t0) * 1000)
     st = "fallita" if not res.get("ok") else ("eseguita" if res.get("changed") else "nessun_effetto")
     rem_set(oid, status=st, duration_ms=ms, result_json=json.dumps(res)[:20000],
@@ -3182,10 +3253,10 @@ def _exec_op(oid, x, actor):
     return st
 
 
-def night_run(trigger="notturna", dry=None):
-    """Fase 1: playbook a rischio basso (automatici) + quelli approvati, un server alla volta,
-    stop al primo errore, limite per notte. Fase 2: dai KPI aggiornati, accoda le azioni a rischio
-    medio (in attesa di approvazione) e alto (solo proposta)."""
+def night_run(trigger="notturna", dry=None, approved_only=False):
+    """Fase 1: playbook con gate 'auto' + quelli approvati, un server alla volta (riavvii per
+    ultimi, server del monitor in coda), stop al primo errore, limite per notte. Fase 2: dai KPI
+    aggiornati accoda in attesa di approvazione i playbook con gate 'approval'."""
     if not _rem_lock.acquire(blocking=False):
         return False
     cfg = rem_cfg()
@@ -3198,10 +3269,19 @@ def night_run(trigger="notturna", dry=None):
         now = int(time.time())
         names = [n for n, _ in HOSTS]
         ann = remediation.maint_by_host(maint_rows(), names)
-        cands = remediation.plan(k, ann, learn_load(), now, local_day(now))
+        learn, gates = learn_load(), cfg.get("gates") or {}
+        gate_of = lambda x: remediation.gate(x["playbook"], gates, learn.get((x["playbook"], x["host"])))
+        cands = remediation.plan(k, ann, learn, now, local_day(now))
         with db() as c:
             approved = [dict(r) for r in c.execute("SELECT * FROM remediation_ops WHERE status='approvata' ORDER BY id")]
-        todo = [(x, None) for x in cands if x["risk"] == "low"] + [(r, r["id"]) for r in approved]
+        akeys = {(r["host"], r["playbook"], r["arg"]) for r in approved}
+        auto = [] if approved_only else [x for x in cands if gate_of(x) == "auto"
+                                         and (x["host"], x["playbook"], x.get("arg")) not in akeys]
+        todo = [(x, None) for x in auto] + [(r, r["id"]) for r in approved]
+        if any(x["playbook"] == "reboot" for x, _ in todo):
+            me = _self_host()
+            rank = {id(x): i for i, x in enumerate(remediation.exec_order([x for x, _ in todo], me))}
+            todo.sort(key=lambda t: rank[id(t[0])])
         n_exec, halted = 0, None
         for x, oid in todo:
             is_appr = oid is not None
@@ -3226,8 +3306,10 @@ def night_run(trigger="notturna", dry=None):
         if n_exec and not dry:
             time.sleep(45)  # la sonda rilegge lo stato aggiornato
             k = compute_fleet_kpis()
-        cands2 = [x for x in remediation.plan(k, ann, learn_load(), int(time.time()), local_day())
-                  if x["risk"] != "low"]
+        learn = learn_load()
+        allc = remediation.plan(k, ann, learn, int(time.time()), local_day())
+        cands2 = [x for x in allc if gate_of(x) == "approval"]
+        off = {(x["host"], x["playbook"], x.get("arg")) for x in allc if gate_of(x) == "off"}
         with db() as c:
             open_ = {(r["host"], r["playbook"], r["arg"]): dict(r) for r in c.execute(
                 "SELECT * FROM remediation_ops WHERE status IN ('in_attesa','proposta')")}
@@ -3236,16 +3318,17 @@ def night_run(trigger="notturna", dry=None):
             key = (x["host"], x["playbook"], x.get("arg"))
             keys.add(key)
             if dry:
-                rem_insert(run_id, x, "simulata", "rischio %s: %s" % (remediation.RISK_LABEL[x["risk"]],
-                           "richiederebbe approvazione" if x["risk"] == "medium" else "solo proposta"))
+                rem_insert(run_id, x, "simulata", "rischio %s: richiederebbe approvazione"
+                           % remediation.RISK_LABEL[x["risk"]])
             elif key in open_:
-                rem_set(open_[key]["id"], reason=x["reason"], ts=int(time.time()), risk=x["risk"])
+                rem_set(open_[key]["id"], reason=x["reason"], ts=int(time.time()), risk=x["risk"], status="in_attesa")
             else:
-                rem_insert(run_id, x, "in_attesa" if x["risk"] == "medium" else "proposta")
+                rem_insert(run_id, x, "in_attesa")
         if not dry:
             for key, r in open_.items():
                 if key not in keys:
-                    rem_set(r["id"], status="superata", motivo="condizione non più presente")
+                    rem_set(r["id"], status="superata",
+                            motivo="playbook disattivato" if key in off else "condizione non più presente")
         if trigger == "notturna":
             set_setting("rem_last_night", local_day())
         print("[rem] %s %s: %d eseguite%s" % (trigger, "simulazione" if dry else "reale", n_exec,
@@ -3258,6 +3341,37 @@ def night_run(trigger="notturna", dry=None):
     finally:
         _rem_state.update(running=False, current=None)
         _rem_lock.release()
+
+
+def rem_resume():
+    """All'avvio del monitor chiude le operazioni rimaste 'in corso' (es. riavvio del server del monitor)."""
+    try:
+        with db() as c:
+            c.execute("UPDATE remediation_ops SET status='in_attesa' WHERE status='proposta'")
+            rows = [dict(r) for r in c.execute("SELECT * FROM remediation_ops WHERE status='in_corso'")]
+    except Exception as e:
+        print("[rem] ripresa:", str(e)[:200], flush=True)
+        return
+    for r in rows:
+        try:
+            res0 = json.loads(r.get("result_json") or "null") or {}
+        except Exception:
+            res0 = {}
+        t0 = r.get("started") or r["ts"]
+        if r["playbook"] == "reboot" and res0.get("before"):
+            with _rem_lock:
+                _rem_state.update(running=True, started=int(time.time()), trigger="ripresa", dry=False,
+                                  current="%s · verifica dopo il riavvio" % r["host"])
+                try:
+                    res = _await_reboot(_target(r["host"]), res0["before"], first_wait=20, limit=900)
+                    st = _finish_op(r["id"], r, res, t0, r.get("decided_by") or "notturna")
+                    print("[rem] ripresa riavvio %s: %s" % (r["host"], st), flush=True)
+                except Exception as e:
+                    rem_set(r["id"], status="fallita", motivo=("ripresa: " + str(e))[:300])
+                finally:
+                    _rem_state.update(running=False, current=None)
+        else:
+            rem_set(r["id"], status="fallita", motivo="interrotta: il monitor si è riavviato durante l'esecuzione")
 
 
 def _exec_now(oid, actor):
@@ -3283,8 +3397,12 @@ def remediation_overview(limit=400):
             o["result"] = json.loads(o.pop("result_json") or "null")
         except Exception:
             o["result"] = None
-    return {"cfg": rem_cfg(), "state": dict(_rem_state), "last_night": _kv_get("rem_last_night"),
-            "catalog": [dict(p, risk_label=remediation.RISK_LABEL[p["risk"]]) for p in remediation.CATALOG],
+    cfg = rem_cfg()
+    return {"cfg": cfg, "state": dict(_rem_state), "last_night": _kv_get("rem_last_night"),
+            "catalog": [dict(p, risk_label=remediation.RISK_LABEL[p["risk"]],
+                             gate=remediation.gate(p["id"], cfg.get("gates")),
+                             default_gate=remediation.default_gate(p["id"])) for p in remediation.CATALOG],
+            "gate_label": remediation.GATE_LABEL,
             "ops": ops, "learn": [{"playbook": k[0], "host": k[1], **v} for k, v in learn_load().items()],
             "maint": maint_rows(), "hosts": [n for n, _ in HOSTS],
             "scopes": remediation.SCOPES, "kinds": remediation.KINDS}
@@ -3379,6 +3497,7 @@ def main():
     if NMAP_ENABLED:
         threading.Thread(target=scan_loop, daemon=True).start()
     threading.Thread(target=metrics_loop, daemon=True).start()
+    threading.Thread(target=rem_resume, daemon=True).start()
     threading.Thread(target=ai_loop, daemon=True).start()
     srv = ThreadingHTTPServer((BIND_HOST, BIND_PORT), Handler)
     print("gp-monitor in ascolto su http://%s:%d — hosts=%s interval=%ds retention=%dh"

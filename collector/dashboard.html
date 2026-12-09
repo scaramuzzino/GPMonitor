@@ -860,7 +860,7 @@
   .remout{white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto;background:#010409;border:1px solid var(--line);border-radius:6px;padding:8px;margin:0}
   .rempbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:10px}
   .rempb{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#0d1117;font-size:13px}
-  .rempb .t{display:flex;gap:8px;align-items:center;flex-wrap:wrap} .rempb .d{margin:6px 0 4px;color:#c9d1d9;line-height:1.45}
+  .rempb .t{display:flex;gap:8px;align-items:center;flex-wrap:wrap} .remgate{background:#0d1117;color:var(--fg);border:1px solid var(--line);border-radius:6px;font-size:11.5px;padding:2px 4px} .rempb .d{margin:6px 0 4px;color:#c9d1d9;line-height:1.45}
   .remst{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;color:var(--mut)} .remst b{color:var(--fg,#e6edf3)} .remst .bad b{color:var(--bad)}
   .remnotes{margin:0 0 0 16px;padding:0;font-size:12px;line-height:1.5}
   .remform{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px} .remform input,.remform select{background:#0d1117;border:1px solid var(--line);color:inherit;border-radius:6px;padding:3px 6px;font-size:12px}
@@ -3881,7 +3881,7 @@ let AI_TAB="sintesi", AI_AG="stability", AI_LOGSCALE=false, AI_HIST=null, AI_HIS
 let REM=null, REM_TS=0, REM_SUB="operazioni", REM_OPEN={};
 const REM_ST={eseguita:["ok","eseguita"],nessun_effetto:["nd","nessun effetto"],fallita:["critico","fallita"],
   saltata:["nd","saltata"],simulata:["nd","simulata"],in_attesa:["attenzione","in attesa di approvazione"],
-  approvata:["attenzione","approvata · stanotte"],proposta:["nd","solo proposta"],rifiutata:["nd","rifiutata"],
+  approvata:["attenzione","approvata · stanotte"],proposta:["attenzione","in attesa di approvazione"],rifiutata:["nd","rifiutata"],
   archiviata:["nd","archiviata"],superata:["nd","superata"],pianificata:["nd","pianificata"],in_corso:["attenzione","in corso"]};
 const REM_RISK={low:["bassa","basso"],medium:["media","medio"],high:["alta","alto"]};
 function remLoad(force){
@@ -3901,22 +3901,23 @@ function remVal(v){
 }
 function remDur(ms){ return ms==null?"—":ms<1000?ms+" ms":ms<60000?(ms/1000).toFixed(1)+" s":(ms/60000).toFixed(1)+" min"; }
 function remGate(p, L){
-  if(p.risk==="high") return ["alta","mai automatico"];
-  if(p.risk==="medium") return ["media","con approvazione"];
+  const g=p.gate||"approval", lab=(REM.gate_label||{})[g]||g;
+  if(g==="off") return ["nd",lab];
+  if(g==="approval") return ["media",lab];
   const esc=L.filter(x=>x.escalated).map(x=>x.host);
-  return esc.length?["media","approvazione su "+esc.join(", ")]:["bassa","automatico di notte"];
+  return esc.length?["media",lab+" · approvazione su "+esc.join(", ")]:["bassa",lab];
 }
 function renderRem(){
   if(!REM) return '<div class="aiempty">caricamento…</div>';
   const adm=ME&&ME.role==="admin", c=REM.cfg||{}, st=REM.state||{};
   const pb=Object.fromEntries((REM.catalog||[]).map(p=>[p.id,p]));
   let h=`<div class="rembar"><span class="stdot ${c.enabled?"st-ok":"st-nd"}"></span><b>${c.enabled?"Notturna attiva":"Notturna disattivata"}</b>
-    <span class="aimut">ogni notte alle ${String(c.hour).padStart(2,"0")}:00 · max ${c.max_actions} azioni · un server alla volta, stop al primo errore${c.dry_run?" · <b>solo simulazione</b>":""}${c.auto_low?"":" · rischio basso NON automatico"}</span>
+    <span class="aimut">ogni notte alle ${String(c.hour).padStart(2,"0")}:00 · max ${c.max_actions} azioni · un server alla volta, stop al primo errore${c.dry_run?" · <b>solo simulazione</b>":""}${c.auto_low?"":" · automatici SOSPESI (solo approvati)"}</span>
     <span class="aimut">ultima notte: ${escapeHtml(REM.last_night||"mai")}</span>
     ${st.running?`<span class="prio media">in corso${st.current?": "+escapeHtml(st.current):""}</span>`:""}
     ${st.last_error?`<span class="prio alta">${escapeHtml(st.last_error)}</span>`:""}
     ${adm?`<span class="remctl"><label><input type="checkbox" data-remcfg="enabled" ${c.enabled?"checked":""}> attiva</label>
-      <label><input type="checkbox" data-remcfg="auto_low" ${c.auto_low?"checked":""}> basso automatico</label>
+      <label><input type="checkbox" data-remcfg="auto_low" ${c.auto_low?"checked":""}> automatici attivi</label>
       <label><input type="checkbox" data-remcfg="dry_run" ${c.dry_run?"checked":""}> solo simulazione</label>
       <button type="button" class="aibtn" data-remrun="1">simula ora</button>
       <button type="button" class="aibtn" data-remrun="0">esegui ora</button></span>`:""}</div>`;
@@ -3924,17 +3925,19 @@ function renderRem(){
   const ops=REM.ops||[];
   if(REM_SUB==="operazioni"){
     const open=ops.filter(o=>["in_attesa","approvata","proposta"].includes(o.status));
-    h+=`<div class="aih">Da decidere (${open.length})</div>`;
+    const nAppr=open.filter(o=>o.status==="approvata").length, nWait=open.length-nAppr;
+    h+=`<div class="aih" style="display:flex;align-items:center;gap:8px">Da decidere (${open.length})${adm&&open.length?`<span style="margin-left:auto;display:flex;gap:6px">
+      ${nWait?`<button type="button" class="aibtn" data-rembulk="approve_all">approva tutti (${nWait})</button>`:""}
+      ${nAppr?`<button type="button" class="aibtn" data-remrun="approved">esegui gli approvati ora (${nAppr})</button>`:""}</span>`:""}</div>`;
     h+=open.length?`<table class="aitbl big"><tr><th>Server</th><th>Playbook</th><th>Rischio</th><th>Perché</th><th>Stato</th><th></th></tr>`+open.map(o=>{
       const p=pb[o.playbook]||{}, r=REM_RISK[o.risk]||["bassa",o.risk], s=REM_ST[o.status]||["nd",o.status];
-      const btn=!adm?"":o.risk==="high"?`<button type="button" class="aibtn" data-remdec="reject" data-id="${o.id}">archivia</button>`
-        :`${o.status==="in_attesa"?`<button type="button" class="aibtn" data-remdec="approve" data-id="${o.id}">approva per stanotte</button>`:""}
-          <button type="button" class="aibtn" data-remdec="run" data-id="${o.id}">esegui ora</button>
-          <button type="button" class="aibtn" data-remdec="reject" data-id="${o.id}">rifiuta</button>`;
+      const btn=!adm?"":`${o.status!=="approvata"?`<button type="button" class="aibtn" data-remdec="approve" data-id="${o.id}">approva</button>`:""}
+          <button type="button" class="aibtn" data-remdec="run" data-id="${o.id}" data-pb="${escapeHtml(o.playbook)}" data-host="${escapeHtml(o.host)}">esegui ora</button>
+          <button type="button" class="aibtn" data-remdec="reject" data-id="${o.id}">${o.risk==="high"?"archivia":"rifiuta"}</button>`;
       return `<tr><td><b>${escapeHtml(o.host)}</b></td><td title="${escapeHtml(p.descr||"")}">${escapeHtml(p.title||o.playbook)}${o.arg?" · <code>"+escapeHtml(o.arg)+"</code>":""}</td>
         <td><span class="prio ${r[0]}">${r[1]}</span></td><td style="white-space:normal">${escapeHtml(o.reason||"")}</td>
         <td><span class="stdot st-${s[0]}" style="display:inline-block"></span> ${s[1]}${o.decided_by?" · "+escapeHtml(o.decided_by):""}</td><td>${btn}</td></tr>`;}).join("")+`</table>
-      <div class="aimut" style="margin-top:4px">Rischio medio: parte la notte dopo l'approvazione, o subito con "esegui ora". Rischio alto (riavvii): GPMonitor non lo esegue mai, va pianificato a mano.</div>`
+      <div class="aimut" style="margin-top:4px">Le approvate partono la notte successiva, oppure subito con "esegui ora" / "esegui gli approvati ora". Riavvii: uno alla volta dopo gli altri playbook; si passa al successivo solo quando il server è tornato su con i container, il server del monitor per ultimo.</div>`
       :'<div class="aimut">niente da decidere</div>';
     const done=ops.filter(o=>!["in_attesa","approvata","proposta"].includes(o.status));
     const byDay={}; done.forEach(o=>(byDay[o.day]=byDay[o.day]||[]).push(o));
@@ -3961,9 +3964,9 @@ function renderRem(){
       const last=L.slice().sort((a,b)=>(b.last_ts||0)-(a.last_ts||0))[0], g=remGate(p,L), r=REM_RISK[p.risk];
       const notes=L.flatMap(x=>(x.notes||[]).map(n=>({...n,host:x.host}))).sort((a,b)=>b.ts-a.ts);
       const now=Date.now()/1000, sup=L.filter(x=>x.suppressed_until&&x.suppressed_until>now);
-      return `<div class="rempb"><div class="t"><b>${escapeHtml(p.title)}</b> <code>${escapeHtml(p.id)}</code><span class="prio ${r[0]}">rischio ${r[1]}</span><span class="prio ${g[0]}" style="margin-left:auto">${escapeHtml(g[1])}</span></div>
+      return `<div class="rempb"><div class="t"><b>${escapeHtml(p.title)}</b> <code>${escapeHtml(p.id)}</code><span class="prio ${r[0]}">rischio ${r[1]}</span><span class="prio ${g[0]}" style="margin-left:auto">${escapeHtml(g[1])}</span>${adm?`<select class="remgate" data-remgate="${escapeHtml(p.id)}" title="gate del playbook">${["auto","approval","off"].map(m=>`<option value="${m}" ${p.gate===m?"selected":""}>${escapeHtml((REM.gate_label||{})[m]||m)}${m===p.default_gate?" (default)":""}</option>`).join("")}</select>`:""}</div>
         <div class="d">${escapeHtml(p.descr)}</div><div class="aimut">Quando: ${escapeHtml(p.trigger)}</div>
-        ${p.risk==="high"?"":`<div class="remst"><span><b>${runs}</b> esecuzioni</span><span><b>${runs?Math.round((ok+noop)/runs*100)+"%":"—"}</b> riuscite</span><span><b>${ok}</b> con effetto</span><span><b>${noop}</b> senza effetto</span><span class="${fail?"bad":""}"><b>${fail}</b> fallite</span><span>media <b>${remDur(avg==null?null:Math.round(avg))}</b></span>
+        ${`<div class="remst"><span><b>${runs}</b> esecuzioni</span><span><b>${runs?Math.round((ok+noop)/runs*100)+"%":"—"}</b> riuscite</span><span><b>${ok}</b> con effetto</span><span><b>${noop}</b> senza effetto</span><span class="${fail?"bad":""}"><b>${fail}</b> fallite</span><span>media <b>${remDur(avg==null?null:Math.round(avg))}</b></span>
           <span>ultimo: ${last?escapeHtml(((REM_ST[last.last_status]||[0,last.last_status])[1])+" · "+last.host+" · "+aiTs(last.last_ts)):"mai"}</span></div>`}
         ${sup.length?`<div class="aimut">Sospeso su: ${sup.map(x=>escapeHtml(x.host)+" fino al "+aiTs(x.suppressed_until)).join(", ")}</div>`:""}
         ${notes.length?`<div class="aih">Correzioni imparate</div><ul class="remnotes">${notes.slice(0,8).map(n=>`<li><span class="aimut">${aiTs(n.ts)} · ${escapeHtml(n.host)}</span> ${escapeHtml(n.text)}</li>`).join("")}</ul>`:""}</div>`;}).join("")+`</div>`;
@@ -4182,13 +4185,19 @@ document.getElementById("aiPanel").addEventListener("click", async e=>{
   const rs=e.target.closest("[data-remsub]"); if(rs){ REM_SUB=rs.dataset.remsub; renderAi(); return; }
   const ro=e.target.closest("[data-remop]"); if(ro){ REM_OPEN[ro.dataset.remop]=!REM_OPEN[ro.dataset.remop]; renderAi(); return; }
   const rd=e.target.closest("[data-remdec]"); if(rd){
-    const dec=rd.dataset.remdec, lbl={approve:"Approvare per stanotte",run:"Eseguire ADESSO",reject:"Rifiutare/archiviare"}[dec];
-    if(!confirm(lbl+" questa operazione?")) return;
+    const dec=rd.dataset.remdec, lbl={approve:"Approvare (parte stanotte)",run:"Eseguire ADESSO",reject:"Rifiutare/archiviare"}[dec];
+    if(dec==="run"&&rd.dataset.pb==="reboot"){ if(!confirm("RIAVVIARE ADESSO "+rd.dataset.host+"?\nI servizi del server restano giù qualche minuto; GPMonitor attende che torni su con i container.")) return; }
+    else if(!confirm(lbl+" questa operazione?")) return;
     if(await remPost("/api/remediation/decide",{id:Number(rd.dataset.id),decision:dec})) remLoad(true); return; }
+  const rb=e.target.closest("[data-rembulk]"); if(rb){
+    if(!confirm("Approvare tutte le operazioni in attesa? Partiranno stanotte (o subito con \"esegui gli approvati ora\").")) return;
+    if(await remPost("/api/remediation/decide",{decision:"approve_all"})) remLoad(true); return; }
   const rr=e.target.closest("[data-remrun]"); if(rr){
-    const dry=rr.dataset.remrun==="1";
-    if(!dry && !confirm("Eseguire ora la notturna (solo playbook a rischio basso + approvati)?")) return;
-    if(await remPost("/api/remediation/run",{dry})){ setTimeout(()=>remLoad(true),1500); setTimeout(()=>remLoad(true),20000); } return; }
+    const dry=rr.dataset.remrun==="1", only=rr.dataset.remrun==="approved";
+    const hasRb=only&&(REM.ops||[]).some(o=>o.status==="approvata"&&o.playbook==="reboot");
+    if(!dry && !confirm(only?("Eseguire ADESSO le operazioni approvate, un server alla volta?"+(hasRb?"\nInclude RIAVVII: uno alla volta, il server del monitor per ultimo (la dashboard si interrompe per qualche minuto).":""))
+        :"Eseguire ora la notturna (playbook automatici + approvati)?")) return;
+    if(await remPost("/api/remediation/run",{dry,approved_only:only})){ setTimeout(()=>remLoad(true),1500); setTimeout(()=>remLoad(true),20000); } return; }
   const rx=e.target.closest("[data-remdel]"); if(rx){
     if(!confirm("Eliminare l'annotazione?")) return;
     if(await remPost("/api/maintenance/delete",{id:Number(rx.dataset.remdel)})) remLoad(true); return; }
@@ -4202,6 +4211,11 @@ document.getElementById("aiPanel").addEventListener("click", async e=>{
   AI_TAB="sintesi"; renderAi();
 });
 document.getElementById("aiPanel").addEventListener("change", async e=>{
+  const gs=e.target.closest("[data-remgate]"); if(gs){
+    const pbid=gs.dataset.remgate, m=gs.value;
+    if(m==="auto"&&pbid==="reboot"&&!confirm("Riavvii AUTOMATICI di notte senza approvazione?\nUn server alla volta, il server del monitor per ultimo, stop al primo errore.")){ remLoad(true); renderAi(); return; }
+    if(await remPost("/api/remediation/config",{gates:{[pbid]:m}})) remLoad(true); else { remLoad(true); renderAi(); }
+    return; }
   const c=e.target.closest("[data-remcfg]"); if(!c) return;
   if(await remPost("/api/remediation/config",{[c.dataset.remcfg]:c.checked})) remLoad(true); else c.checked=!c.checked;
 });
