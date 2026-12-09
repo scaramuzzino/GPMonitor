@@ -3263,6 +3263,8 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
     dry = cfg["dry_run"] if dry is None else bool(dry)
     run_id = "%s-%d" % (trigger, int(time.time()))
     _rem_state.update(running=True, started=int(time.time()), trigger=trigger, dry=dry, last_error=None)
+    if not dry:  # resta nel kv se il monitor si riavvia a metà: rem_resume riprende la sequenza
+        set_setting("rem_seq", json.dumps({"run_id": run_id, "trigger": trigger, "dry": False}))
     try:
         rollup_all()
         k = compute_fleet_kpis()
@@ -3339,6 +3341,8 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
         print("[rem] errore:", str(e)[:300], flush=True)
         return False
     finally:
+        if not dry:
+            set_setting("rem_seq", "")
         _rem_state.update(running=False, current=None)
         _rem_lock.release()
 
@@ -3349,9 +3353,15 @@ def rem_resume():
         with db() as c:
             c.execute("UPDATE remediation_ops SET status='in_attesa' WHERE status='proposta'")
             rows = [dict(r) for r in c.execute("SELECT * FROM remediation_ops WHERE status='in_corso'")]
+            seq_row = c.execute("SELECT v FROM kv WHERE k='rem_seq'").fetchone()
+        try:
+            seq = json.loads(seq_row[0]) if seq_row and seq_row[0] else None
+        except Exception:
+            seq = None
     except Exception as e:
         print("[rem] ripresa:", str(e)[:200], flush=True)
         return
+    statuses = []
     for r in rows:
         try:
             res0 = json.loads(r.get("result_json") or "null") or {}
@@ -3367,11 +3377,25 @@ def rem_resume():
                     st = _finish_op(r["id"], r, res, t0, r.get("decided_by") or "notturna")
                     print("[rem] ripresa riavvio %s: %s" % (r["host"], st), flush=True)
                 except Exception as e:
+                    st = "fallita"
                     rem_set(r["id"], status="fallita", motivo=("ripresa: " + str(e))[:300])
                 finally:
                     _rem_state.update(running=False, current=None)
         else:
+            st = "fallita"
             rem_set(r["id"], status="fallita", motivo="interrotta: il monitor si è riavviato durante l'esecuzione")
+        statuses.append(st)
+    if seq:
+        with db() as c:
+            n_appr = c.execute("SELECT COUNT(*) FROM remediation_ops WHERE status='approvata'").fetchone()[0]
+        if remediation.resume_continue(seq, statuses, n_appr):
+            print("[rem] ripresa sequenza %s: %d approvate rimaste" % (seq.get("run_id"), n_appr), flush=True)
+            night_run(trigger=seq.get("trigger") or "remediation", dry=False, approved_only=True)
+        else:
+            set_setting("rem_seq", "")
+            if n_appr:
+                print("[rem] sequenza %s non ripresa (errore o interruzione): %d approvate restano in attesa"
+                      % (seq.get("run_id"), n_appr), flush=True)
 
 
 def _exec_now(oid, actor):

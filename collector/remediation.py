@@ -73,6 +73,17 @@ def exec_order(items, self_host=None):
     return sorted(items, key=k)
 
 
+def resume_continue(seq, resumed_statuses, n_approved):
+    """Dopo un riavvio del monitor a metà sequenza: riprendere gli approvati rimasti?
+    Solo se una sequenza reale era in corso, nessuna operazione ripresa è fallita
+    (stop al primo errore) e restano operazioni approvate."""
+    if not seq or seq.get("dry"):
+        return False
+    if any(st != "eseguita" and st != "nessun_effetto" for st in resumed_statuses):
+        return False
+    return n_approved > 0
+
+
 NOOP_SUSPEND = 3          # notti consecutive senza effetto -> trigger sospeso
 SUSPEND_DAYS = 7
 

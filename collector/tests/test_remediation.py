@@ -28,6 +28,15 @@ class GateTest(unittest.TestCase):
         self.assertEqual(R.gate("ci-cleanup", {"ci-cleanup": "bogus"}), "auto")
         self.assertEqual(R.gate("ci-cleanup", None, {"escalated": True}), "approval")
 
+    def test_resume_continue(self):
+        seq = {"run_id": "remediation-1", "trigger": "remediation", "dry": False}
+        self.assertTrue(R.resume_continue(seq, ["eseguita"], 5))
+        self.assertTrue(R.resume_continue(seq, [], 2))
+        self.assertFalse(R.resume_continue(seq, ["fallita"], 5))
+        self.assertFalse(R.resume_continue(seq, ["eseguita"], 0))
+        self.assertFalse(R.resume_continue(None, ["eseguita"], 5))
+        self.assertFalse(R.resume_continue(dict(seq, dry=True), [], 5))
+
     def test_reboots_last_self_host_last(self):
         xs = [{"host": "G2", "playbook": "reboot"}, {"host": "G1", "playbook": "reboot"},
               {"host": "G3", "playbook": "security-patches"}, {"host": "G4", "playbook": "reboot"}]

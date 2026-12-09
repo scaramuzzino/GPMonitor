@@ -661,6 +661,10 @@ server (`gpmon-action.py remediate <playbook> [unit]`).
   stop al primo errore). Il server che ospita il monitor va per ultimo (`MON_SELF_HOST` o rilevato
   dal `boot_id`); al riavvio il monitor riprende e chiude l'operazione. Il runner rifiuta il riavvio
   se il server è su da meno di 10 minuti o se apt/dpkg è in corso.
+- **Ripresa della sequenza**: se il monitor si riavvia a metà di una sequenza reale (deploy, crash,
+  riavvio di GP02), all'avvio chiude l'operazione rimasta in corso e, se è andata a buon fine,
+  continua con gli approvati rimasti (`rem_seq` nel kv). Se l'operazione interrotta è fallita la
+  sequenza resta ferma e gli approvati aspettano un nuovo "esegui".
 
 - **Notte** (`MON_REMEDIATE_HOUR`, default 3): un server alla volta, stop al primo errore, massimo N
   azioni, interruttore generale e modalità simulazione nella tab. Poi ricalcola i KPI e accoda le
