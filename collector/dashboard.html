@@ -273,6 +273,12 @@
           margin:16px 0 4px;border-top:1px solid var(--line);padding-top:12px}
   .ovl{position:fixed;inset:0;background:#00000099;display:none;align-items:flex-start;justify-content:center;z-index:50}
   .ovl.on{display:flex}
+  #dlgOvl{z-index:200;align-items:center} #dlgOvl .modal{margin-top:0;width:min(520px,92vw)}
+  #dlgOvl .dlgmsg{white-space:pre-wrap;line-height:1.5;color:#c9d1d9;font-size:13.5px}
+  #dlgOvl .dlgmsg b{color:var(--fg)} #dlgOvl input{width:100%;margin-top:12px;box-sizing:border-box}
+  #dlgOvl .dlgbtns{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+  #dlgOvl.danger .modal{border-color:#f8514999;box-shadow:0 12px 40px rgba(248,81,73,.25)}
+  #dlgOvl.danger #dlgOk{background:#da3633;border-color:#f85149;color:#fff}
   .modal{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:8vh;
          width:min(560px,92vw);max-height:80vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.6)}
   .mhead{display:flex;align-items:center;margin-bottom:14px}
@@ -1124,6 +1130,16 @@
       <span class="msg ok" id="copyMsg" style="margin:0;flex:1"></span>
       <button id="copyBtn">📋 Copia negli appunti</button>
     </div>
+  </div>
+</div>
+
+<!-- dialogo di conferma/avviso (al posto di confirm/alert/prompt del browser) -->
+<div class="ovl" id="dlgOvl">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="mhead"><b id="dlgTitle"></b><span class="x" id="dlgX">✕</span></div>
+    <div class="dlgmsg" id="dlgMsg"></div>
+    <input id="dlgIn" type="text" spellcheck="false">
+    <div class="dlgbtns"><button type="button" id="dlgNo">Annulla</button><button type="button" id="dlgOk">Conferma</button></div>
   </div>
 </div>
 
@@ -2123,14 +2139,37 @@ function renderProject(){
   body.innerHTML=`<div class="gl-tabs">${tabs}</div>${c}`;
   if(projTab==='readme' && projData.readme && projData.readme.html) wireReadmeLinks();
 }
-function doAction(host, action, label){
-  if(!(ME&&ME.role==="admin")){ alert("Serve un utente admin per le azioni di controllo."); return; }
-  if(!confirm(`Confermi l'azione:\n\n  ${label}\n  su ${host}\n\nProcedo?`)) return;
+function uiDialog(o){
+  return new Promise(res=>{
+    const ov=document.getElementById("dlgOvl"), inp=document.getElementById("dlgIn"),
+          ok=document.getElementById("dlgOk"), no=document.getElementById("dlgNo");
+    document.getElementById("dlgTitle").textContent=o.title||(o.input!=null?"Modifica":o.cancel===null?"Avviso":"Conferma");
+    document.getElementById("dlgMsg").innerHTML=o.html||escapeHtml(o.msg||"");
+    ov.classList.toggle("danger",!!o.danger);
+    inp.style.display=o.input!=null?"":"none"; inp.value=o.input!=null?o.input:"";
+    ok.textContent=o.ok||(o.cancel===null?"OK":"Conferma");
+    no.style.display=o.cancel===null?"none":""; no.textContent=o.cancel||"Annulla";
+    const done=v=>{ ov.classList.remove("on"); document.removeEventListener("keydown",key,true); res(v); };
+    const key=e=>{ if(e.key==="Escape"){ e.preventDefault(); e.stopPropagation(); done(null); }
+                   else if(e.key==="Enter"&&document.activeElement!==no){ e.preventDefault(); e.stopPropagation(); done(o.input!=null?inp.value:true); } };
+    ok.onclick=()=>done(o.input!=null?inp.value:true); no.onclick=()=>done(null);
+    document.getElementById("dlgX").onclick=()=>done(null);
+    ov.onclick=e=>{ if(e.target===ov) done(null); };
+    document.addEventListener("keydown",key,true);
+    ov.classList.add("on"); setTimeout(()=>(o.input!=null?inp:o.danger?no:ok).focus(),0);
+  });
+}
+const uiConfirm=(msg,o={})=>uiDialog(Object.assign({msg},o)).then(v=>v===true);
+const uiAlert=(msg,o={})=>uiDialog(Object.assign({msg,cancel:null},o));
+const uiPrompt=(msg,def,o={})=>uiDialog(Object.assign({msg,input:def==null?"":String(def)},o));
+async function doAction(host, action, label){
+  if(!(ME&&ME.role==="admin")){ uiAlert("Serve un utente admin per le azioni di controllo."); return; }
+  if(!await uiConfirm(`${label}\nsu ${host}`,{title:"Confermi l'azione?",ok:"Procedi"})) return;
   fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({host,action})})
     .then(r=>r.json()).then(j=>{
-      alert((j.ok?"✓ ":"✗ ")+label+"\n\n"+(j.ok?(j.output||"eseguito"):("ERRORE: "+(j.error||"?"))));
+      uiAlert(j.ok?(j.output||"eseguito"):("ERRORE: "+(j.error||"?")),{title:(j.ok?"✓ ":"✗ ")+label});
       refresh();
-    }).catch(()=>alert("errore di rete"));
+    }).catch(()=>uiAlert("errore di rete"));
 }
 function glUsers(list){
   list=list||[];
@@ -2869,21 +2908,21 @@ document.addEventListener("click", e=>{
   else if(t.hasAttribute("data-glx")){ closeGitlab(); }
   else if(t.dataset.maildash){ openMail(t.dataset.maildash); }
   else if(t.hasAttribute("data-mailx")){ closeMail(); }
-  else if(t.dataset.k8sinfo){ alert("Kubernetes rilevato su "+t.dataset.k8sinfo+".\nLa gestione dedicata è in arrivo — per ora è solo indicata dall'icona."); }
+  else if(t.dataset.k8sinfo){ uiAlert("Kubernetes rilevato su "+t.dataset.k8sinfo+".\nLa gestione dedicata è in arrivo — per ora è solo indicata dall'icona."); }
   else if(t.dataset.projtab){ projTab=t.dataset.projtab; renderProject(); }
   else if(t.hasAttribute("data-projx")){ closeProject(); }
   else if(t.dataset.dtab){ dockTab=t.dataset.dtab; renderDockerDash(); }
   else if(t.dataset.add){ openConfig(); }
   else if(t.dataset.del){ removeHost(t.dataset.del); }
-  else if(t.dataset.hdescr){ const nv=prompt("Descrizione per il server "+t.dataset.hdescr+" (vuoto = rimuovi):", t.dataset.hdcur||"");
+  else if(t.dataset.hdescr){ const hd=t.dataset.hdescr; uiPrompt("Descrizione per il server "+hd+" (vuoto = rimuovi):", t.dataset.hdcur||"",{title:"Descrizione "+hd,ok:"Salva"}).then(nv=>{
     if(nv!=null){ fetch("/api/hosts/descr",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({name:t.dataset.hdescr,descr:nv})}).then(r=>r.json()).then(()=>{ loadCfg(); refresh(); }).catch(()=>{}); } }
-  else if(t.dataset.hprov){ const nv=prompt("Provider per "+t.dataset.hprov+" (hetzner, ovh, aws, gcp, azure, scaleway, contabo, digitalocean, other — vuoto = nessuno):", t.dataset.hpcur||"");
+      body:JSON.stringify({name:hd,descr:nv})}).then(r=>r.json()).then(()=>{ loadCfg(); refresh(); }).catch(()=>{}); } }); }
+  else if(t.dataset.hprov){ const hp=t.dataset.hprov; uiPrompt("Provider per "+hp+" (hetzner, ovh, aws, gcp, azure, scaleway, contabo, digitalocean, other — vuoto = nessuno):", t.dataset.hpcur||"",{title:"Provider "+hp,ok:"Salva"}).then(nv=>{
     if(nv!=null){ fetch("/api/hosts/provider",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({name:t.dataset.hprov,provider:nv.trim().toLowerCase()})}).then(r=>r.json()).then(j=>{ if(j&&j.error) alert(j.error); loadCfg(); refresh(); }).catch(()=>{}); } }
+      body:JSON.stringify({name:hp,provider:nv.trim().toLowerCase()})}).then(r=>r.json()).then(j=>{ if(j&&j.error) uiAlert(j.error); loadCfg(); refresh(); }).catch(()=>{}); } }); }
   else if(t.dataset.uappr){ userAction(t.dataset.uappr, "approve"); }
-  else if(t.dataset.urej){ if(confirm("Rifiutare la richiesta di "+t.dataset.urej+"?")) userAction(t.dataset.urej, "reject"); }
-  else if(t.dataset.udel){ if(confirm("Eliminare l'utente "+t.dataset.udel+"?")) userAction(t.dataset.udel, "delete"); }
+  else if(t.dataset.urej){ const u=t.dataset.urej; uiConfirm("Rifiutare la richiesta di "+u+"?",{ok:"Rifiuta"}).then(ok=>ok&&userAction(u, "reject")); }
+  else if(t.dataset.udel){ const u=t.dataset.udel; uiConfirm("Eliminare l'utente "+u+"?",{ok:"Elimina",danger:true}).then(ok=>ok&&userAction(u, "delete")); }
   else if(t.dataset.urole){ userAction(t.dataset.urole, "role", {role:t.dataset.role}); }
   else if(t.dataset.upw){ pwFor = pwFor===t.dataset.upw ? null : t.dataset.upw; usrMsg(""); loadUsersDrawer(); }
   else if(t.dataset.upwsave){ submitPw(t.dataset.upwsave); }
@@ -3293,14 +3332,14 @@ async function runDeleteSnap(host, id, snap){
 async function cancelBackups(){
   const targets=bkTargets(), all=targets.length===HOSTS.length;
   if(!targets.length){ bkMsg("Seleziona almeno un server."); return; }
-  if(!confirm(`Interrompere il backup/snapshot in corso su ${targets.length} server?\n\n${targets.join(", ")}\n\nrestic è interrompibile: il repository resta consistente (lo snapshot parziale non viene creato).`)) return;
+  if(!await uiConfirm(`Interrompere il backup/snapshot in corso su ${targets.length} server?\n\n${targets.join(", ")}\n\nrestic è interrompibile: il repository resta consistente (lo snapshot parziale non viene creato).`)) return;
   const info=document.getElementById("bkHistInfo"); info.textContent="invio interruzione…";
   try{
     const r=await fetch("/api/backup-cancel",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({hosts: all?[]:targets})});
     const j=await r.json();
-    alert((j.ok?"✓ ":"⚠️ ")+"Interruzione\n\n"+((j.results||[]).map(x=>`${x.ok?'✓':'✗'} ${x.host}: ${x.msg||''}`).join("\n")));
-  }catch(e){ alert("errore di rete"); }
+    uiAlert((j.results||[]).map(x=>`${x.ok?'✓':'✗'} ${x.host}: ${x.msg||''}`).join("\n"),{title:(j.ok?"✓ ":"⚠️ ")+"Interruzione"});
+  }catch(e){ uiAlert("errore di rete"); }
   info.textContent="";
 }
 
@@ -3891,8 +3930,8 @@ function remLoad(force){
 }
 async function remPost(path, body){
   try{ const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
-    const j=await r.json(); if(!r.ok){ alert(j.error||"errore"); return null; } return j; }
-  catch(e){ alert("errore di rete"); return null; }
+    const j=await r.json(); if(!r.ok){ uiAlert(j.error||"errore"); return null; } return j; }
+  catch(e){ uiAlert("errore di rete"); return null; }
 }
 function remVal(v){
   if(v==null) return "—";
@@ -4186,20 +4225,22 @@ document.getElementById("aiPanel").addEventListener("click", async e=>{
   const ro=e.target.closest("[data-remop]"); if(ro){ REM_OPEN[ro.dataset.remop]=!REM_OPEN[ro.dataset.remop]; renderAi(); return; }
   const rd=e.target.closest("[data-remdec]"); if(rd){
     const dec=rd.dataset.remdec, lbl={approve:"Approvare (parte stanotte)",run:"Eseguire ADESSO",reject:"Rifiutare/archiviare"}[dec];
-    if(dec==="run"&&rd.dataset.pb==="reboot"){ if(!confirm("RIAVVIARE ADESSO "+rd.dataset.host+"?\nI servizi del server restano giù qualche minuto; GPMonitor attende che torni su con i container.")) return; }
-    else if(!confirm(lbl+" questa operazione?")) return;
+    if(dec==="run"&&rd.dataset.pb==="reboot"){ const h=escapeHtml(rd.dataset.host);
+      if(!await uiConfirm("",{title:"Riavvio del server",danger:true,ok:"Riavvia "+rd.dataset.host,
+        html:`Riavviare <b>adesso</b> <b style="font-size:16px">${h}</b>?\n\nI servizi del server restano giù qualche minuto. GPMonitor attende che torni su con i container e registra l'esito.`})) return; }
+    else if(!await uiConfirm(lbl+" questa operazione?",{ok:{approve:"Approva",run:"Esegui ora",reject:"Conferma"}[dec]})) return;
     if(await remPost("/api/remediation/decide",{id:Number(rd.dataset.id),decision:dec})) remLoad(true); return; }
   const rb=e.target.closest("[data-rembulk]"); if(rb){
-    if(!confirm("Approvare tutte le operazioni in attesa? Partiranno stanotte (o subito con \"esegui gli approvati ora\").")) return;
+    if(!await uiConfirm("Approvare tutte le operazioni in attesa?\nPartiranno stanotte, oppure subito con \"esegui gli approvati ora\".",{title:"Approva tutti",ok:"Approva tutti"})) return;
     if(await remPost("/api/remediation/decide",{decision:"approve_all"})) remLoad(true); return; }
   const rr=e.target.closest("[data-remrun]"); if(rr){
     const dry=rr.dataset.remrun==="1", only=rr.dataset.remrun==="approved";
     const hasRb=only&&(REM.ops||[]).some(o=>o.status==="approvata"&&o.playbook==="reboot");
-    if(!dry && !confirm(only?("Eseguire ADESSO le operazioni approvate, un server alla volta?"+(hasRb?"\nInclude RIAVVII: uno alla volta, il server del monitor per ultimo (la dashboard si interrompe per qualche minuto).":""))
-        :"Eseguire ora la notturna (playbook automatici + approvati)?")) return;
+    if(!dry && !await uiConfirm(only?("Eseguire ADESSO le operazioni approvate, un server alla volta?"+(hasRb?"\nInclude RIAVVII: uno alla volta, il server del monitor per ultimo (la dashboard si interrompe per qualche minuto).":""))
+        :"Eseguire ora la notturna (playbook automatici + approvati)?",{title:only?"Esegui gli approvati":"Esegui la notturna",danger:hasRb,ok:"Esegui ora"})) return;
     if(await remPost("/api/remediation/run",{dry,approved_only:only})){ setTimeout(()=>remLoad(true),1500); setTimeout(()=>remLoad(true),20000); } return; }
   const rx=e.target.closest("[data-remdel]"); if(rx){
-    if(!confirm("Eliminare l'annotazione?")) return;
+    if(!await uiConfirm("Eliminare l'annotazione?",{ok:"Elimina"})) return;
     if(await remPost("/api/maintenance/delete",{id:Number(rx.dataset.remdel)})) remLoad(true); return; }
   if(e.target.closest("[data-remadd]")){
     const v=id=>(document.getElementById(id)||{}).value||"";
@@ -4213,7 +4254,7 @@ document.getElementById("aiPanel").addEventListener("click", async e=>{
 document.getElementById("aiPanel").addEventListener("change", async e=>{
   const gs=e.target.closest("[data-remgate]"); if(gs){
     const pbid=gs.dataset.remgate, m=gs.value;
-    if(m==="auto"&&pbid==="reboot"&&!confirm("Riavvii AUTOMATICI di notte senza approvazione?\nUn server alla volta, il server del monitor per ultimo, stop al primo errore.")){ remLoad(true); renderAi(); return; }
+    if(m==="auto"&&pbid==="reboot"&&!await uiConfirm("Riavvii AUTOMATICI di notte senza approvazione?\nUn server alla volta, il server del monitor per ultimo, stop al primo errore.",{title:"Gate riavvio",danger:true,ok:"Attiva automatico"})){ remLoad(true); renderAi(); return; }
     if(await remPost("/api/remediation/config",{gates:{[pbid]:m}})) remLoad(true); else { remLoad(true); renderAi(); }
     return; }
   const c=e.target.closest("[data-remcfg]"); if(!c) return;
