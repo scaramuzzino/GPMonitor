@@ -143,9 +143,10 @@ def linear_days_to(values, target):
     return int(round((target - cur) / slope))
 
 
-def _weighted_avail(days):
+def _weighted_avail(days, raw=False):
+    """raw=True: conta anche i fermi esclusi dal registro manutenzioni (valore grezzo)."""
     ok = sum(d.get("polls_ok") or 0 for d in days)
-    fail = sum(d.get("polls_fail") or 0 for d in days)
+    fail = sum((d.get("polls_fail") or 0) + ((d.get("polls_fail_planned") or 0) if raw else 0) for d in days)
     return (ok / (ok + fail) * 100.0) if (ok + fail) else None
 
 
@@ -188,6 +189,7 @@ def host_kpis(name, days, system=None, online=None, scan=None, now=0, interval=1
     d7, d30 = days[-7:], days[-30:]
     last = days[-1] if days else {}
     avail7, avail30 = _weighted_avail(d7), _weighted_avail(d30)
+    raw7, raw30 = _weighted_avail(d7, raw=True), _weighted_avail(d30, raw=True)
     outages30 = sum(d.get("outages") or 0 for d in d30)
     observed_h = sum(((d.get("polls_ok") or 0) + (d.get("polls_fail") or 0)) for d in d30) * interval / 3600.0
     reboots30 = sum(d.get("reboots") or 0 for d in d30)
@@ -262,7 +264,10 @@ def host_kpis(name, days, system=None, online=None, scan=None, now=0, interval=1
         "scores": {k: _r(v, 0) for k, v in parts.items()},
         "stability": {
             "availability_7d": _r(avail7, 3), "availability_30d": _r(avail30, 3),
+            "availability_7d_raw": _r(raw7, 3), "availability_30d_raw": _r(raw30, 3),
             "outages_30d": outages30, "downtime_30d_s": sum(d.get("downtime_s") or 0 for d in d30),
+            "outages_excluded_30d": sum(d.get("outages_excluded") or 0 for d in d30),
+            "downtime_excluded_30d_s": sum(d.get("polls_fail_planned") or 0 for d in d30) * interval,
             "mtbf_h": _r(observed_h / outages30, 1) if outages30 else None,
             "reboots_30d": reboots30, "uptime_s": system.get("uptime_s"),
             "failed_units": failed if isinstance(failed, list) else None,
@@ -337,6 +342,9 @@ def fleet_kpis(hosts, series=None):
         "scores": {k: _r(_avg([h["scores"][k] for h in hk]), 0) for k in HEALTH_WEIGHTS},
         "availability_30d": _r(_avg(vals(("stability", "availability_30d"))), 3),
         "availability_7d": _r(_avg(vals(("stability", "availability_7d"))), 3),
+        "availability_30d_raw": _r(_avg(vals(("stability", "availability_30d_raw"))), 3),
+        "availability_7d_raw": _r(_avg(vals(("stability", "availability_7d_raw"))), 3),
+        "outages_excluded_30d": sum(v or 0 for v in vals(("stability", "outages_excluded_30d"))),
         "outages_30d": sum(v or 0 for v in vals(("stability", "outages_30d"))),
         "reboots_30d": sum(v or 0 for v in vals(("stability", "reboots_30d"))),
         "upgradable": sum(v or 0 for v in vals(("updates", "upgradable"))),

@@ -24,6 +24,8 @@ import urllib.request
 import urllib.parse
 import threading
 import concurrent.futures
+import ipaddress
+import sys
 import time
 import xml.etree.ElementTree as ET
 from collections import deque
@@ -32,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, parse_qs
 # Security Activity Index engine (funzioni pure, testabili senza DB/SSH)
+import authx
 import fleet_agents
 import fleet_kpi
 import fleet_report
@@ -134,11 +137,25 @@ USER_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 FORCED_CMD = "/usr/local/bin/monitor-probe.py"
 
 # ---------------------------------------------------------------- auth
-SESSION_TTL = 7 * 24 * 3600     # 7 giorni
-PBKDF_ITERS = 200_000
+SESSION_TTL = int(os.environ.get("MON_SESSION_HOURS", "12")) * 3600       # durata massima sessione
+SESSION_IDLE = int(os.environ.get("MON_SESSION_IDLE_MIN", "120")) * 60    # scadenza per inattività
+ELEVATE_S = 600            # finestra "conferma MFA" per le azioni sensibili
+LOCK_AFTER = 5             # tentativi falliti prima del blocco account
+LOCK_S = 15 * 60
+CHALLENGE_S = 300          # tempo per completare il secondo fattore
+IP_MAX_FAILS, IP_WINDOW = 20, 900
 COOKIE = "gpmon_session"
-_users_lock = threading.Lock()
-USERS = {}      # username -> {salt, hash, role, status, created}
+ROLES = ("admin", "operator", "viewer")
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[A-Za-z]{2,}$")
+# POST consentiti all'operatore (operatività sulla flotta, non configurazione/utenti)
+OPERATOR_POST = ("/api/action", "/api/ai/analyze", "/api/fleet-op", "/api/scan", "/api/gitlab/analyze",
+                 "/api/gitlab/sbom", "/api/backup-", "/api/maintenance", "/api/remediation/run",
+                 "/api/remediation/decide")
+SELF_POST = ("/api/logout", "/api/me/", "/api/auth/elevate", "/api/auth/revoke")
+_users_lock = threading.RLock()
+USERS = {}      # username -> {salt, hash, role, status, created, meta{mfa,totp,recovery,...}}
+_challenges = {}   # token -> secondo fattore in corso
+_ip_fails = {}
 SECRET = b""    # chiave per firmare i cookie di sessione (persistita)
 
 # ---------------------------------------------------------------- state
@@ -242,9 +259,9 @@ def save_users():
     with db() as c:
         c.execute("DELETE FROM users")
         c.executemany(
-            "INSERT INTO users (username,salt,hash,role,status,created) VALUES (?,?,?,?,?,?)",
-            [(un, r["salt"], r["hash"], r["role"], r["status"], r.get("created"))
-             for un, r in USERS.items()],
+            "INSERT INTO users (username,salt,hash,role,status,created,meta) VALUES (?,?,?,?,?,?,?)",
+            [(un, r["salt"], r["hash"], r["role"], r["status"], r.get("created"),
+              json.dumps(r.get("meta") or {})) for un, r in USERS.items()],
         )
         c.execute("INSERT OR REPLACE INTO kv (k, v) VALUES ('secret', ?)", (SECRET.decode(),))
 
@@ -253,10 +270,14 @@ def load_users():
     """Carica utenti + segreto da SQLite; migra da users.json e genera il segreto se assente."""
     global USERS, SECRET
     with db() as c:
-        rows = c.execute("SELECT username,salt,hash,role,status,created FROM users").fetchall()
+        rows = c.execute("SELECT username,salt,hash,role,status,created,meta FROM users").fetchall()
         secrow = c.execute("SELECT v FROM kv WHERE k='secret'").fetchone()
     USERS = {r["username"]: {"salt": r["salt"], "hash": r["hash"], "role": r["role"],
-                             "status": r["status"], "created": r["created"]} for r in rows}
+                             "status": r["status"], "created": r["created"],
+                             "meta": json.loads(r["meta"] or "{}")} for r in rows}
+    for r in USERS.values():
+        if r.get("role") == "user":      # vecchio ruolo -> sola lettura
+            r["role"] = "viewer"
     SECRET = secrow["v"].encode() if secrow and secrow["v"] else b""
     if not USERS and not SECRET:  # DB vuoto: prova a migrare il vecchio users.json
         d = _migrate_json(USERS_FILE)
@@ -308,51 +329,146 @@ def load_settings():
 
 
 def hash_pw(pw, salt_hex):
-    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), bytes.fromhex(salt_hex), PBKDF_ITERS)
-    return dk.hex()
+    return authx.hash_pw(pw, salt_hex)
 
 
-def make_user(username, pw, role, status):
+def make_user(username, pw, role, status, **meta):
     salt = secrets.token_hex(16)
     USERS[username] = {
-        "salt": salt, "hash": hash_pw(pw, salt),
+        "salt": salt, "hash": authx.hash_pw(pw, salt),
         "role": role, "status": status, "created": int(time.time()),
+        "meta": dict(meta, iters=authx.PBKDF_ITERS, pw_changed=int(time.time())),
     }
 
 
 def check_pw(rec, pw):
+    return authx.check_pw(rec, pw)
+
+
+def umeta(rec):
+    return rec.setdefault("meta", {})
+
+
+def set_password(rec, pw, must_change=False):
+    salt = secrets.token_hex(16)
+    rec["salt"], rec["hash"] = salt, authx.hash_pw(pw, salt)
+    m = umeta(rec)
+    m.update(iters=authx.PBKDF_ITERS, must_change=bool(must_change), pw_changed=int(time.time()))
+
+
+def role_allows(role, path):
+    if role == "admin":
+        return True
+    if any(path.startswith(p) for p in SELF_POST):
+        return True
+    return role == "operator" and any(path.startswith(p) for p in OPERATOR_POST)
+
+
+def audit(actor, action, target="", ip="", ok=True, detail=""):
+    now = int(time.time())
     try:
-        return hmac.compare_digest(rec["hash"], hash_pw(pw, rec["salt"]))
-    except Exception:
-        return False
+        with db() as c:
+            c.execute("INSERT INTO auth_audit (ts,actor,action,target,ip,ok,detail) VALUES (?,?,?,?,?,?,?)",
+                      (now, actor or "", action, target or "", ip or "", 1 if ok else 0, (detail or "")[:500]))
+            if now % 50 == 0:
+                c.execute("DELETE FROM auth_audit WHERE ts < ?", (now - 365 * 86400,))
+    except Exception as e:
+        print("[auth] audit non scritto:", e, flush=True)
 
 
-def make_token(username):
-    exp = int(time.time()) + SESSION_TTL
-    payload = "%s|%d" % (username, exp)
-    sig = hmac.new(SECRET, payload.encode(), hashlib.sha256).hexdigest()
-    return base64.urlsafe_b64encode((payload + "|" + sig).encode()).decode()
+def ip_fail(ip):
+    now = time.time()
+    _ip_fails[ip] = [t for t in _ip_fails.get(ip, []) if t > now - IP_WINDOW] + [now]
 
 
-def verify_token(tok):
-    try:
-        raw = base64.urlsafe_b64decode(tok.encode()).decode()
-        username, exp, sig = raw.rsplit("|", 2)
-        good = hmac.new(SECRET, ("%s|%s" % (username, exp)).encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(good, sig):
-            return None
-        if int(exp) < int(time.time()):
-            return None
-        rec = USERS.get(username)
-        if not rec or rec.get("status") != "active":
-            return None
-        return username
-    except Exception:
+def ip_blocked(ip):
+    return len([t for t in _ip_fails.get(ip, []) if t > time.time() - IP_WINDOW]) >= IP_MAX_FAILS
+
+
+def user_fail(rec, un, ip, why):
+    """Conta un fallimento (password o MFA); al quinto blocca l'account per LOCK_S."""
+    m = umeta(rec)
+    m["failed"] = int(m.get("failed") or 0) + 1
+    if m["failed"] >= LOCK_AFTER:
+        m["locked_until"], m["failed"] = int(time.time()) + LOCK_S, 0
+        audit(un, "account_locked", un, ip, False, "%d tentativi falliti (%s)" % (LOCK_AFTER, why))
+    save_users()
+
+
+def challenge_new(un, stage, **kw):
+    now = time.time()
+    for k in [k for k, v in _challenges.items() if v["exp"] < now]:
+        _challenges.pop(k, None)
+    tok = secrets.token_urlsafe(32)
+    _challenges[tok] = dict(user=un, stage=stage, exp=now + CHALLENGE_S, tries=0, **kw)
+    return tok
+
+
+def _sid(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
+def sess_create(un, ip, ua):
+    tok, now = secrets.token_urlsafe(32), int(time.time())
+    with db() as c:
+        c.execute("DELETE FROM sessions WHERE expires < ? OR last_seen < ?", (now, now - SESSION_IDLE))
+        c.execute("INSERT INTO sessions (id,username,created,last_seen,expires,ip,ua,elevated_until) "
+                  "VALUES (?,?,?,?,?,?,?,?)", (_sid(tok), un, now, now, now + SESSION_TTL, ip,
+                                               (ua or "")[:200], now + ELEVATE_S))
+    return tok
+
+
+def sess_lookup(tok):
+    if not tok or len(tok) > 128:
         return None
+    sid, now = _sid(tok), int(time.time())
+    with db() as c:
+        r = c.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+        if not r:
+            return None
+        if r["expires"] < now or r["last_seen"] + SESSION_IDLE < now:
+            c.execute("DELETE FROM sessions WHERE id=?", (sid,))
+            return None
+        if now - r["last_seen"] >= 60:
+            c.execute("UPDATE sessions SET last_seen=? WHERE id=?", (now, sid))
+        return dict(r)
+
+
+def sess_revoke(username, except_sid=None):
+    with db() as c:
+        if except_sid:
+            return c.execute("DELETE FROM sessions WHERE username=? AND id<>?", (username, except_sid)).rowcount
+        return c.execute("DELETE FROM sessions WHERE username=?", (username,)).rowcount
+
+
+def sess_list(username=None):
+    now = int(time.time())
+    with db() as c:
+        q = "SELECT * FROM sessions WHERE expires>=? AND last_seen>=?"
+        args = [now, now - SESSION_IDLE]
+        if username:
+            q += " AND username=?"
+            args.append(username)
+        rows = c.execute(q + " ORDER BY last_seen DESC", args).fetchall()
+    return [{"id": r["id"][:16], "user": r["username"], "created": r["created"], "last_seen": r["last_seen"],
+             "expires": min(r["expires"], r["last_seen"] + SESSION_IDLE), "ip": r["ip"], "ua": r["ua"]}
+            for r in rows]
 
 
 def cookie_str(token, maxage=SESSION_TTL):
-    return "%s=%s; HttpOnly; Path=/; Max-Age=%d; SameSite=Lax" % (COOKIE, token, maxage)
+    return "%s=%s; HttpOnly; Path=/; Max-Age=%d; SameSite=Strict" % (COOKIE, token, maxage)
+
+
+def user_public(un, r):
+    m = r.get("meta") or {}
+    now = int(time.time())
+    return {"name": un, "role": r.get("role"), "status": r.get("status"), "created": r.get("created"),
+            "full_name": m.get("full_name", ""), "email": m.get("email", ""), "mfa": bool(m.get("mfa")),
+            "mfa_since": m.get("mfa_since"), "recovery_left": len(m.get("recovery") or []),
+            "last_login": m.get("last_login"), "last_ip": m.get("last_ip"),
+            "locked_until": m.get("locked_until") if (m.get("locked_until") or 0) > now else None,
+            "failed": m.get("failed") or 0, "must_change": bool(m.get("must_change")),
+            "pw_changed": m.get("pw_changed"), "created_by": m.get("created_by", "")}
 
 
 # --- enrollment (installazione automatica della sonda) ------------------
@@ -611,6 +727,11 @@ def init_db():
             c.execute("ALTER TABLE hosts ADD COLUMN descr TEXT")
         except Exception:
             pass
+        # migrazione: durata massima del fermo escluso (annotazioni automatiche dei riavvii approvati)
+        try:
+            c.execute("ALTER TABLE maintenance ADD COLUMN max_s INTEGER")
+        except Exception:
+            pass
         # migrazione: provider del server (hetzner/ovh/aws/...) per l'icona in dashboard
         try:
             c.execute("ALTER TABLE hosts ADD COLUMN provider TEXT")
@@ -640,6 +761,21 @@ def init_db():
                 created INTEGER
             )
         """)
+        if "meta" not in [r[1] for r in c.execute("PRAGMA table_info(users)")]:
+            c.execute("ALTER TABLE users ADD COLUMN meta TEXT")
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY, username TEXT NOT NULL, created INTEGER, last_seen INTEGER,
+                expires INTEGER, ip TEXT, ua TEXT, elevated_until INTEGER DEFAULT 0
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS auth_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, actor TEXT, action TEXT,
+                target TEXT, ip TEXT, ok INTEGER, detail TEXT
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS auth_audit_ts ON auth_audit(ts)")
         c.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
         # scansioni nmap: una riga (l'ultima) per host
         c.execute("""
@@ -2047,6 +2183,28 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass  # niente rumore su stdout
 
+    def end_headers(self):
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if self.path.startswith("/api/") or self.path.startswith("/login"):
+            self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def _ip(self):
+        """IP del client; dietro Caddy (rete docker) si usa l'ultimo X-Forwarded-For."""
+        peer = self.client_address[0]
+        try:
+            pa = ipaddress.ip_address(peer)
+            if pa.is_loopback or pa in ipaddress.ip_network("172.16.0.0/12"):
+                xff = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+                if xff:
+                    ipaddress.ip_address(xff)
+                    return xff
+        except ValueError:
+            pass
+        return peer
+
     def _send(self, code, body, ctype, extra=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
@@ -2067,6 +2225,287 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return {}
+
+    def _start_mfa(self, un, rec):
+        m = umeta(rec)
+        if m.get("mfa") and m.get("totp"):
+            return {"stage": "mfa", "challenge": challenge_new(un, "mfa")}
+        secret = authx.totp_new_secret()
+        uri = authx.otpauth_uri(secret, un)
+        return {"stage": "setup", "challenge": challenge_new(un, "setup", secret=secret),
+                "secret": secret, "uri": uri, "qr": authx.qr_svg(uri)}
+
+    def _auth_public(self, path, b, ip):
+        if ip_blocked(ip):
+            audit((b.get("username") or "")[:32], "login_blocked_ip", "", ip, False)
+            return self._json(429, {"error": "troppi tentativi da questo indirizzo: riprova tra 15 minuti"})
+        if path == "/api/register":           # solo il primo amministratore, a DB vuoto
+            un, pw = (b.get("username") or "").strip(), b.get("password") or ""
+            with _users_lock:
+                if USERS:
+                    return self._json(403, {"error": "registrazione chiusa: chiedi l'utenza a un amministratore"})
+                if not USER_RE.match(un):
+                    return self._json(400, {"error": "username non valido (3-32: lettere, cifre, . _ -)"})
+                p = authx.pw_problem(pw, un)
+                if p:
+                    return self._json(400, {"error": p})
+                make_user(un, pw, "admin", "active", created_by="setup iniziale")
+                save_users()
+                audit(un, "bootstrap_admin", un, ip, True)
+                return self._json(200, self._start_mfa(un, USERS[un]))
+        if path == "/api/login":
+            un, pw = (b.get("username") or "").strip()[:64], b.get("password") or ""
+            with _users_lock:
+                rec = USERS.get(un)
+                m = (rec or {}).get("meta") or {}
+                if rec and (m.get("locked_until") or 0) > time.time():
+                    ip_fail(ip)
+                    audit(un, "login_fail", un, ip, False, "account bloccato")
+                    return self._json(423, {"error": "account bloccato per troppi tentativi: riprova dopo le %s "
+                                            "o chiedi lo sblocco a un amministratore"
+                                            % time.strftime("%H:%M", time.localtime(m["locked_until"]))})
+                if not rec:
+                    authx.hash_pw(pw or "x", "00" * 16)     # tempo costante: non rivela gli utenti esistenti
+                if not rec or not check_pw(rec, pw):
+                    ip_fail(ip)
+                    if rec:
+                        user_fail(rec, un, ip, "password")
+                    audit(un, "login_fail", un, ip, False, "credenziali errate")
+                    return self._json(401, {"error": "credenziali non valide"})
+                if rec.get("status") != "active":
+                    audit(un, "login_fail", un, ip, False, "account " + str(rec.get("status")))
+                    return self._json(403, {"error": "account in attesa di approvazione"
+                                            if rec.get("status") == "pending" else "account disattivato"})
+                m = umeta(rec)
+                if int(m.get("iters") or authx.PBKDF_ITERS_LEGACY) < authx.PBKDF_ITERS:
+                    set_password(rec, pw, m.get("must_change", False))       # rehash a 600k iterazioni
+                if authx.pw_problem(pw, un):
+                    m["must_change"] = True                                   # password vecchia/debole
+                m["failed"] = 0
+                save_users()
+                return self._json(200, self._start_mfa(un, rec))
+        # /api/login/step: secondo fattore, configurazione MFA, cambio password obbligato
+        tok = b.get("challenge") or ""
+        ch = _challenges.get(tok)
+        if not ch or ch["exp"] < time.time():
+            _challenges.pop(tok, None)
+            return self._json(401, {"error": "accesso scaduto: reinserisci utente e password", "restart": True})
+        un, st, via = ch["user"], ch["stage"], "TOTP"
+        with _users_lock:
+            rec = USERS.get(un)
+            if not rec or rec.get("status") != "active":
+                _challenges.pop(tok, None)
+                return self._json(403, {"error": "account non attivo", "restart": True})
+            m = umeta(rec)
+            if st == "mfa":
+                ok = False
+                if b.get("recovery"):
+                    via = "codice di recupero"
+                    ok, left = authx.use_recovery(m.get("recovery") or [], b.get("recovery"))
+                    if ok:
+                        m["recovery"] = left
+                else:
+                    c = authx.totp_verify(m.get("totp"), b.get("code"), last_counter=m.get("totp_last"))
+                    if c is not None:
+                        ok, m["totp_last"] = True, c
+                if not ok:
+                    return self._step_fail(tok, ch, rec, un, ip, "codice MFA errato")
+                if via != "TOTP":
+                    audit(un, "recovery_used", un, ip, True, "%d codici rimasti" % len(m["recovery"]))
+                save_users()
+            elif st == "setup":
+                c = authx.totp_verify(ch["secret"], b.get("code"))
+                if c is None:
+                    return self._step_fail(tok, ch, rec, un, ip, "codice di configurazione errato")
+                codes = authx.recovery_codes()
+                m.update(mfa=True, totp=ch.pop("secret"), totp_last=c, mfa_since=int(time.time()),
+                         recovery=[authx.code_hash(x) for x in codes])
+                save_users()
+                audit(un, "mfa_enrolled", un, ip, True, "TOTP + 10 codici di recupero")
+                ch.update(stage="recovery", exp=time.time() + CHALLENGE_S)
+                return self._json(200, {"stage": "recovery", "challenge": tok, "codes": codes})
+            elif st == "password":
+                npw = b.get("new_password") or ""
+                p = authx.pw_problem(npw, un) or ("deve essere diversa dalla precedente" if check_pw(rec, npw) else None)
+                if p:
+                    return self._json(400, {"error": p, "stage": "password", "challenge": tok})
+                set_password(rec, npw)
+                save_users()
+                audit(un, "password_changed", un, ip, True, "al login")
+            if m.get("must_change") and st != "password":
+                ch.update(stage="password", exp=time.time() + CHALLENGE_S)
+                return self._json(200, {"stage": "password", "challenge": tok})
+            _challenges.pop(tok, None)
+            m.update(last_login=int(time.time()), last_ip=ip, failed=0)
+            save_users()
+        stok = sess_create(un, ip, self.headers.get("User-Agent"))
+        audit(un, "login_ok", un, ip, True, "MFA " + via)
+        return self._json_cookie(200, {"ok": True, "stage": "done"}, cookie_str(stok))
+
+    def _step_fail(self, tok, ch, rec, un, ip, why):
+        ch["tries"] += 1
+        ip_fail(ip)
+        user_fail(rec, un, ip, "MFA")
+        audit(un, "mfa_fail", un, ip, False, why)
+        if ch["tries"] >= LOCK_AFTER or (umeta(rec).get("locked_until") or 0) > time.time():
+            _challenges.pop(tok, None)
+            return self._json(401, {"error": "troppi codici errati: ricomincia l'accesso", "restart": True})
+        return self._json(401, {"error": why, "stage": ch["stage"], "challenge": tok,
+                                "left": LOCK_AFTER - ch["tries"]})
+
+    def _auth_private(self, path, b, user, ip):
+        me = user["name"]
+        if path == "/api/logout":
+            with db() as c:
+                c.execute("DELETE FROM sessions WHERE id=?", (self._sess["id"],))
+            audit(me, "logout", me, ip, True)
+            return 200, {"ok": True}
+        with _users_lock:
+            rec = USERS.get(me)
+            m = umeta(rec)
+            if path in ("/api/auth/elevate", "/api/me/recovery"):
+                c = authx.totp_verify(m.get("totp"), b.get("code"), last_counter=m.get("totp_last"))
+                if c is None:
+                    ip_fail(ip)
+                    user_fail(rec, me, ip, "conferma MFA")
+                    audit(me, "mfa_confirm_fail", me, ip, False, path)
+                    return 401, {"error": "codice MFA non valido"}
+                m["totp_last"] = c
+                if path == "/api/auth/elevate":
+                    save_users()
+                    with db() as cx:
+                        cx.execute("UPDATE sessions SET elevated_until=? WHERE id=?",
+                                   (int(time.time()) + ELEVATE_S, self._sess["id"]))
+                    audit(me, "mfa_confirmed", me, ip, True, "azioni sensibili per %d min" % (ELEVATE_S // 60))
+                    return 200, {"ok": True, "minutes": ELEVATE_S // 60}
+                codes = authx.recovery_codes()
+                m["recovery"] = [authx.code_hash(x) for x in codes]
+                save_users()
+                audit(me, "recovery_regenerated", me, ip, True)
+                return 200, {"ok": True, "codes": codes}
+            if path == "/api/me/password":
+                old, new = b.get("old") or "", b.get("new") or ""
+                if not check_pw(rec, old):
+                    user_fail(rec, me, ip, "cambio password")
+                    audit(me, "password_change_fail", me, ip, False, "password attuale errata")
+                    return 403, {"error": "password attuale errata"}
+                p = authx.pw_problem(new, me) or ("deve essere diversa dalla precedente" if old == new else None)
+                if p:
+                    return 400, {"error": p}
+                set_password(rec, new)
+                save_users()
+                n = sess_revoke(me, except_sid=self._sess["id"])
+                audit(me, "password_changed", me, ip, True, "%d altre sessioni chiuse" % n)
+                return 200, {"ok": True, "revoked": n}
+            if path == "/api/me/profile":
+                fn, em = (b.get("full_name") or "").strip()[:80], (b.get("email") or "").strip()[:120]
+                if em and not EMAIL_RE.match(em):
+                    return 400, {"error": "email non valida"}
+                m.update(full_name=fn, email=em)
+                save_users()
+                audit(me, "profile_updated", me, ip, True)
+                return 200, {"ok": True}
+        if path == "/api/auth/revoke":
+            sid = (b.get("id") or "")[:16]
+            with db() as c:
+                r = c.execute("SELECT id, username, ip FROM sessions WHERE substr(id,1,16)=?", (sid,)).fetchone()
+                if not r or len(sid) != 16:
+                    return 404, {"error": "sessione inesistente"}
+                if r["username"] != me and user["role"] != "admin":
+                    return 403, {"error": "puoi chiudere solo le tue sessioni"}
+                c.execute("DELETE FROM sessions WHERE id=?", (r["id"],))
+            audit(me, "session_revoked", r["username"], ip, True, "sessione %s da %s" % (sid, r["ip"]))
+            return 200, {"ok": True}
+        if not path.startswith("/api/users/"):
+            return 404, {"error": "not found"}
+        # --- gestione utenti: solo admin, con conferma MFA recente
+        if user["role"] != "admin":
+            return 403, {"error": "richiede admin"}
+        if not user["elevated"]:
+            return 403, {"error": "conferma con il codice MFA", "elevate": True}
+        act = path.rsplit("/", 1)[1]
+        un = (b.get("username") or "").strip()
+        with _users_lock:
+            admins = sum(1 for r in USERS.values() if r.get("role") == "admin" and r.get("status") == "active")
+            if act == "create":
+                role = (b.get("role") or "viewer").strip()
+                fn, em = (b.get("full_name") or "").strip()[:80], (b.get("email") or "").strip()[:120]
+                if not USER_RE.match(un):
+                    return 400, {"error": "username non valido (3-32: lettere, cifre, . _ -)"}
+                if un in USERS:
+                    return 400, {"error": "utente già esistente"}
+                if role not in ROLES:
+                    return 400, {"error": "ruolo non valido"}
+                if em and not EMAIL_RE.match(em):
+                    return 400, {"error": "email non valida"}
+                tmp = authx.temp_password()
+                make_user(un, tmp, role, "active", must_change=True, full_name=fn, email=em, created_by=me)
+                save_users()
+                audit(me, "user_created", un, ip, True, "ruolo " + role)
+                return 200, {"ok": True, "temp_password": tmp}
+            rec = USERS.get(un)
+            if not rec:
+                return 404, {"error": "utente inesistente"}
+            m = umeta(rec)
+            last_admin = rec.get("role") == "admin" and rec.get("status") == "active" and admins <= 1
+            out, detail = {"ok": True}, ""
+            if act == "update":
+                ch = []
+                role = b.get("role")
+                if role is not None and role != rec.get("role"):
+                    if role not in ROLES:
+                        return 400, {"error": "ruolo non valido"}
+                    if un == me:
+                        return 400, {"error": "non puoi cambiare il tuo ruolo"}
+                    if last_admin:
+                        return 400, {"error": "è l'ultimo amministratore attivo"}
+                    ch.append("ruolo %s→%s" % (rec.get("role"), role))
+                    rec["role"] = role
+                for k, lim in (("full_name", 80), ("email", 120)):
+                    if k in b:
+                        v = (b.get(k) or "").strip()[:lim]
+                        if k == "email" and v and not EMAIL_RE.match(v):
+                            return 400, {"error": "email non valida"}
+                        if v != m.get(k, ""):
+                            ch.append(k)
+                            m[k] = v
+                detail = ", ".join(ch) or "nessuna modifica"
+            elif act == "approve":
+                rec["status"] = "active"
+            elif act == "reject":
+                if rec.get("status") == "active":
+                    return 400, {"error": "utente già attivo: usa Elimina"}
+                USERS.pop(un, None)
+            elif act in ("disable", "delete"):
+                if un == me:
+                    return 400, {"error": "non puoi disattivare o eliminare te stesso"}
+                if last_admin:
+                    return 400, {"error": "è l'ultimo amministratore attivo"}
+                if act == "disable":
+                    rec["status"] = "disabled"
+                else:
+                    USERS.pop(un, None)
+                detail = "%d sessioni chiuse" % sess_revoke(un)
+            elif act in ("enable", "unlock"):
+                if act == "enable":
+                    rec["status"] = "active"
+                m.update(failed=0, locked_until=0)
+            elif act == "reset-password":
+                tmp = authx.temp_password()
+                set_password(rec, tmp, must_change=True)
+                m.update(failed=0, locked_until=0)
+                out["temp_password"] = tmp
+                detail = "%d sessioni chiuse" % sess_revoke(un)
+            elif act == "reset-mfa":
+                for k in ("totp", "totp_last", "recovery", "mfa_since"):
+                    m.pop(k, None)
+                m["mfa"] = False
+                detail = "%d sessioni chiuse; nuova configurazione al prossimo accesso" % sess_revoke(un)
+            else:
+                return 404, {"error": "azione sconosciuta"}
+            save_users()
+        audit(me, "user_" + act.replace("-", "_"), un, ip, True, detail)
+        return 200, out
 
     def _remediation_post(self, path, b, user):
         if path == "/api/remediation/run":
@@ -2156,6 +2595,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         if cookie:
+            if self.headers.get("X-Forwarded-Proto", "").lower() == "https":
+                cookie += "; Secure"
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
@@ -2168,14 +2609,15 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def _user(self):
-        tok = self._cookie(COOKIE)
-        if not tok:
+        s = sess_lookup(self._cookie(COOKIE))
+        if not s:
             return None
-        un = verify_token(tok)
-        if not un:
-            return None
-        rec = USERS.get(un)
-        return {"name": un, "role": rec.get("role"), "status": rec.get("status")} if rec else None
+        rec = USERS.get(s["username"])
+        if not rec or rec.get("status") != "active" or not (rec.get("meta") or {}).get("mfa"):
+            return None          # MFA obbligatorio: senza secondo fattore nessuna sessione vale
+        self._sess = s
+        return {"name": s["username"], "role": rec.get("role"), "status": rec.get("status"),
+                "sid": s["id"][:16], "elevated": (s.get("elevated_until") or 0) > time.time()}
 
     def _serve_file(self, fname, ctype="text/html; charset=utf-8"):
         try:
@@ -2190,7 +2632,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/login":
             return self._serve_file("login.html")
         if u.path == "/api/authstate":
-            return self._json(200, {"users": len(USERS), "needs_setup": len(USERS) == 0})
+            return self._json(200, {"needs_setup": len(USERS) == 0})
         # gate: tutto il resto richiede sessione valida
         user = self._user()
         if not user:
@@ -2236,15 +2678,40 @@ class Handler(BaseHTTPRequestHandler):
                 "Content-Disposition": 'attachment; filename="%s"' % fleet_report.filename(r, fmt),
                 "Cache-Control": "no-store"})
         if u.path == "/api/me":
-            return self._json(200, dict(user, version=VERSION, build=BUILD_DATE, author=AUTHOR))
+            with _users_lock:
+                pub = user_public(user["name"], USERS.get(user["name"]) or {})
+            pub.update(user, version=VERSION, build=BUILD_DATE, author=AUTHOR,
+                       session_hours=SESSION_TTL // 3600, idle_min=SESSION_IDLE // 60,
+                       can_operate=user["role"] in ("admin", "operator"))
+            return self._json(200, pub)
         if u.path == "/api/users":
             if user["role"] != "admin":
                 return self._json(403, {"error": "richiede admin"})
             with _users_lock:
-                lst = [{"name": n, "role": r.get("role"), "status": r.get("status"),
-                        "created": r.get("created")} for n, r in USERS.items()]
+                lst = [user_public(n, r) for n, r in USERS.items()]
+            counts = {}
+            for se in sess_list():
+                counts[se["user"]] = counts.get(se["user"], 0) + 1
+            for x in lst:
+                x["sessions"] = counts.get(x["name"], 0)
             lst.sort(key=lambda x: (x["status"] != "pending", x["name"]))
-            return self._json(200, {"users": lst})
+            return self._json(200, {"users": lst, "roles": list(ROLES), "lock_after": LOCK_AFTER})
+        if u.path == "/api/auth/sessions":
+            lst = sess_list(None if user["role"] == "admin" else user["name"])
+            for x in lst:
+                x["current"] = x["id"] == user["sid"]
+            return self._json(200, {"sessions": lst})
+        if u.path == "/api/auth/audit":
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            qs = parse_qs(u.query)
+            try:
+                lim = max(1, min(2000, int((qs.get("limit") or ["400"])[0])))
+            except ValueError:
+                lim = 400
+            with db() as c:
+                rows = [dict(r) for r in c.execute("SELECT * FROM auth_audit ORDER BY id DESC LIMIT ?", (lim,))]
+            return self._json(200, {"events": rows})
         if u.path in ("/", "/index.html"):
             return self._serve_file("dashboard.html")
         if u.path == "/api/latest":
@@ -2433,126 +2900,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         # --- rotte pubbliche di autenticazione ---
-        if u.path == "/api/register":
-            b = self._read_json()
-            un = (b.get("username") or "").strip()
-            pw = b.get("password") or ""
-            if not USER_RE.match(un):
-                return self._json(400, {"error": "username non valido (3-32: lettere, cifre, . _ -)"})
-            if len(pw) < 8:
-                return self._json(400, {"error": "la password deve avere almeno 8 caratteri"})
-            with _users_lock:
-                if un in USERS:
-                    return self._json(400, {"error": "utente già esistente"})
-                first = len(USERS) == 0
-                make_user(un, pw, "admin" if first else "user", "active" if first else "pending")
-                save_users()
-            if first:
-                return self._json_cookie(200, {"ok": True, "role": "admin", "status": "active"},
-                                         cookie_str(make_token(un)))
-            return self._json(200, {"ok": True, "status": "pending",
-                                    "note": "registrazione ricevuta: in attesa di approvazione di un amministratore"})
-        if u.path == "/api/login":
-            b = self._read_json()
-            un = (b.get("username") or "").strip()
-            pw = b.get("password") or ""
-            with _users_lock:
-                rec = USERS.get(un)
-            if not rec or not check_pw(rec, pw):
-                return self._json(401, {"error": "credenziali non valide"})
-            if rec.get("status") != "active":
-                return self._json(403, {"error": "account in attesa di approvazione"})
-            return self._json_cookie(200, {"ok": True, "role": rec.get("role")},
-                                     cookie_str(make_token(un)))
+        origin = self.headers.get("Origin")
+        if origin and urlparse(origin).netloc != (self.headers.get("Host") or ""):
+            return self._json(403, {"error": "origine non consentita"})
+        if u.path in ("/api/register", "/api/login", "/api/login/step"):
+            return self._auth_public(u.path, self._read_json(), self._ip())
 
-        # --- gate: il resto richiede sessione ---
+        # --- gate: il resto richiede sessione (con MFA) e ruolo adeguato ---
         user = self._user()
         if not user:
             return self._json(401, {"error": "non autenticato"})
-
-        if u.path == "/api/logout":
-            return self._json_cookie(200, {"ok": True}, cookie_str("", 0))
-
-        if u.path == "/api/users/create":
-            if user["role"] != "admin":
-                return self._json(403, {"error": "richiede admin"})
-            b = self._read_json()
-            un = (b.get("username") or "").strip()
-            pw = b.get("password") or ""
-            role = (b.get("role") or "user").strip()
-            if not USER_RE.match(un):
-                return self._json(400, {"error": "username non valido (3-32: lettere, cifre, . _ -)"})
-            if len(pw) < 8:
-                return self._json(400, {"error": "la password deve avere almeno 8 caratteri"})
-            if role not in ("admin", "user"):
-                return self._json(400, {"error": "ruolo non valido"})
-            with _users_lock:
-                if un in USERS:
-                    return self._json(400, {"error": "utente già esistente"})
-                make_user(un, pw, role, "active")   # creato da admin → subito attivo
-                save_users()
-            return self._json(200, {"ok": True})
-
-        if u.path == "/api/users/password":
-            if user["role"] != "admin":
-                return self._json(403, {"error": "richiede admin"})
-            b = self._read_json()
-            un = (b.get("username") or "").strip()
-            pw = b.get("password") or ""
-            if len(pw) < 8:
-                return self._json(400, {"error": "la password deve avere almeno 8 caratteri"})
-            with _users_lock:
-                rec = USERS.get(un)
-                if not rec:
-                    return self._json(404, {"error": "utente inesistente"})
-                salt = secrets.token_hex(16)      # rigenero salt+hash (le vecchie sessioni restano valide)
-                rec["salt"] = salt
-                rec["hash"] = hash_pw(pw, salt)
-                save_users()
-            return self._json(200, {"ok": True})
-
-        if u.path in ("/api/users/approve", "/api/users/reject",
-                      "/api/users/delete", "/api/users/role"):
-            if user["role"] != "admin":
-                return self._json(403, {"error": "richiede admin"})
-            b = self._read_json()
-            un = (b.get("username") or "").strip()
-            with _users_lock:
-                rec = USERS.get(un)
-                if not rec:
-                    return self._json(404, {"error": "utente inesistente"})
-                # numero di admin attivi (per non lasciare il sistema senza amministratori)
-                active_admins = sum(1 for r in USERS.values()
-                                    if r.get("role") == "admin" and r.get("status") == "active")
-
-                if u.path.endswith("approve"):
-                    rec["status"] = "active"
-
-                elif u.path.endswith("reject"):
-                    if rec.get("status") == "active":
-                        return self._json(400, {"error": "utente già attivo: usa Elimina"})
-                    USERS.pop(un, None)
-
-                elif u.path.endswith("delete"):
-                    if un == user["name"]:
-                        return self._json(400, {"error": "non puoi eliminare te stesso"})
-                    if rec.get("role") == "admin" and rec.get("status") == "active" and active_admins <= 1:
-                        return self._json(400, {"error": "è l'ultimo amministratore attivo"})
-                    USERS.pop(un, None)
-
-                else:  # /api/users/role  (promuovi/declassa admin<->user)
-                    new_role = (b.get("role") or "").strip()
-                    if new_role not in ("admin", "user"):
-                        return self._json(400, {"error": "ruolo non valido"})
-                    if (rec.get("role") == "admin" and new_role == "user"
-                            and rec.get("status") == "active" and active_admins <= 1):
-                        return self._json(400, {"error": "è l'ultimo amministratore attivo"})
-                    rec["role"] = new_role
-                    if new_role == "admin":     # un admin è per forza attivo
-                        rec["status"] = "active"
-
-                save_users()
-            return self._json(200, {"ok": True})
+        if not role_allows(user["role"], u.path):
+            return self._json(403, {"error": "operazione non consentita al ruolo %s" % user["role"]})
+        if u.path in ("/api/logout", "/api/auth/elevate", "/api/auth/revoke") or \
+                u.path.startswith("/api/me/") or u.path.startswith("/api/users/"):
+            code, obj = self._auth_private(u.path, self._read_json(), user, self._ip())
+            if u.path == "/api/logout":
+                return self._json_cookie(code, obj, cookie_str("", 0))
+            return self._json(code, obj)
 
         global HOSTS
         if u.path == "/api/hosts":
@@ -2618,7 +2983,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "hosts": self._hosts_list()})
 
         if u.path == "/api/action":
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             host = (b.get("host") or "").strip()
@@ -2636,13 +3001,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, res)
 
         if u.path.startswith("/api/remediation/") or u.path.startswith("/api/maintenance"):
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             return self._json(*self._remediation_post(u.path, b, user))
 
         if u.path == "/api/ai/analyze":
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             if _ai_state["running"]:
                 return self._json(200, {"started": False, "running": True})
@@ -2650,7 +3015,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"started": True})
         if u.path == "/api/fleet-op":
             # BACKUP / SNAPSHOT su più server in un colpo solo (restic+rclone -> Dropbox).
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             op = (b.get("op") or "").strip()
@@ -2674,7 +3039,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/backup-history":
             # STORICO snapshot per host (restic snapshots via canale azioni), in parallelo.
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             known = {n: t for n, t in HOSTS}
@@ -2703,7 +3068,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/backup-forget":
             # ELIMINA uno snapshot (restic forget --prune) su un host.
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             host = (b.get("host") or "").strip()
@@ -2723,7 +3088,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/backup-cancel":
             # INTERROMPE un backup/snapshot in corso (SIGTERM: repo resta consistente).
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             known = {n: t for n, t in HOSTS}
@@ -2743,7 +3108,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": all(r["ok"] for r in results), "results": results})
 
         if u.path == "/api/gitlab/analyze":
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             project = (b.get("project") or "").strip()
@@ -2759,7 +3124,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, res)
 
         if u.path == "/api/gitlab/sbom":
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             project = (b.get("project") or "").strip()
@@ -2779,7 +3144,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/settings":
             global NMAP_VULN, REPORT_EMAIL, NMAP_INTERVAL_H, NMAP_ERROR_RETRY_S
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             if "nmap_vuln" in b:
@@ -2815,7 +3180,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "nmap_error_retry_s": NMAP_ERROR_RETRY_S})
 
         if u.path == "/api/scan":
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             if not NMAP_ENABLED:
                 return self._json(400, {"error": "scansione nmap disabilitata"})
@@ -2832,7 +3197,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "running": True})
 
         if u.path == "/api/enroll":
-            if user["role"] != "admin":
+            if not role_allows(user["role"], u.path):
                 return self._json(403, {"error": "richiede admin"})
             b = self._read_json()
             name = (b.get("name") or "").strip()
@@ -3026,7 +3391,8 @@ def compute_fleet_kpis():
         snap = {n: _latest.get(n) or {} for n in names}
     ann = remediation.maint_by_host(maint_rows(), names)
     for n in names:
-        remediation.apply_maintenance(by_host[n], ann[n])
+        remediation.apply_maintenance(by_host[n], ann[n], INTERVAL)
+    diag = diag_latest()
     for n in names:
         d = snap[n]
         online = bool(d) and not d.get("error") and now - (d.get("ts") or 0) < max(180, INTERVAL * 10)
@@ -3038,6 +3404,9 @@ def compute_fleet_kpis():
         k["probe_v"] = d.get("v")
         k["annotations"] = remediation.annotations_for_agents(ann[n], since)
         k["residual"] = sorted(remediation.residual_scopes(by_host[n][-30:], ann[n]))
+        k["residual_days"] = remediation.residual_days(by_host[n][-30:], ann[n])
+        if diag.get(n):
+            k["diagnosi"] = diag[n]
         k["stability"]["reboots_planned_30d"] = sum(x.get("reboots_planned") or 0 for x in by_host[n][-30:])
         hk[n] = k
     return {"ts": now, "day": local_day(now), "hosts": [hk[n] for n in names],
@@ -3112,6 +3481,106 @@ def rem_cfg():
     except Exception:
         d = {}
     return dict(REM_DEFAULTS, **{k: v for k, v in d.items() if k in REM_DEFAULTS})
+
+
+def maint_auto_reboot(oid, host, t0, ms):
+    """Riavvio approvato ed eseguito = manutenzione pianificata: il fermo (al massimo la durata
+    misurata + 5 min) e i container giu' durante il riavvio non abbassano disponibilita' e stabilita'.
+    Idempotente per operazione e ambito."""
+    tag = "op #%d" % oid
+    d0, d1 = local_day(t0), local_day(t0 + ms // 1000 + 300)
+    try:
+        with db() as c:
+            have = {r["scope"] for r in c.execute("SELECT scope FROM maintenance WHERE created_by='remediation' "
+                                                  "AND note LIKE ?", ("%" + tag,))}
+            for sc in ("riavvii", "downtime", "container"):
+                if sc in have:
+                    continue
+                c.execute("INSERT INTO maintenance (host,day_from,day_to,kind,scope,unit,note,created_by,created_ts,max_s) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                          (host, d0, d1 if d1 != d0 else None, "manutenzione", sc, None,
+                           "riavvio approvato ed eseguito dalla remediation · " + tag, "remediation",
+                           int(time.time()), ms // 1000 + 300))
+    except Exception as e:
+        print("[rem] annotazione riavvio:", str(e)[:200], flush=True)
+
+
+def maint_backfill_reboots():
+    try:
+        with db() as c:
+            rows = [dict(r) for r in c.execute("SELECT id,host,started,ts,duration_ms FROM remediation_ops "
+                                               "WHERE playbook='reboot' AND status='eseguita'")]
+    except Exception:
+        return
+    for r in rows:
+        maint_auto_reboot(r["id"], r["host"], int(r.get("started") or r["ts"]), int(r.get("duration_ms") or 0))
+
+
+def diag_latest(days=14):
+    """{host: [ultimi referti di diagnosi]} per KPI, agenti e dashboard."""
+    out = {}
+    try:
+        with db() as c:
+            rows = [dict(r) for r in c.execute(
+                "SELECT id,ts,host,arg,result_json FROM remediation_ops WHERE playbook='diagnose' "
+                "AND status='eseguita' AND ts>? ORDER BY id DESC", (int(time.time()) - days * 86400,))]
+    except Exception:
+        return out
+    for r in rows:
+        try:
+            a = (json.loads(r["result_json"] or "{}").get("after") or {})
+        except Exception:
+            a = {}
+        L = out.setdefault(r["host"], [])
+        if len(L) < 3:
+            L.append({"op": r["id"], "ts": r["ts"], "ambito": r["arg"], "causa": a.get("causa"),
+                      "gravita": a.get("gravita"), "da_investigare": bool(a.get("da_investigare")),
+                      "suggerito": a.get("suggerito")})
+    return out
+
+
+def diag_followup(oid, x, res):
+    """Diagnosi con causa riconducibile al catalogo -> playbook proposto in attesa di approvazione."""
+    f = remediation.diag_followup(res)
+    if not f:
+        return
+    pb, arg = f
+    if remediation.gate(pb, rem_cfg().get("gates")) == "off":
+        return
+    with db() as c:
+        if c.execute("SELECT 1 FROM remediation_ops WHERE host=? AND playbook=? AND IFNULL(arg,'')=? "
+                     "AND status IN ('in_attesa','approvata','proposta')", (x["host"], pb, arg or "")).fetchone():
+            return
+    cause = ((res.get("after") or {}).get("causa") or "")[:160]
+    rem_insert(x.get("run_id") or "diagnosi", {"host": x["host"], "playbook": pb, "arg": arg,
+                                                "risk": remediation.BY_ID[pb]["risk"], "source": "diagnosi",
+                                                "reason": "diagnosi #%d: %s" % (oid, cause)}, "in_attesa")
+
+
+def ai_diag_candidates(names):
+    """Azioni dell'ultimo report AI (ultime 24 h) senza playbook -> diagnosi in sola lettura."""
+    try:
+        with db() as c:
+            r = c.execute("SELECT result_json FROM ai_reports WHERE ts>? ORDER BY id DESC LIMIT 1",
+                          (int(time.time()) - 86400,)).fetchone()
+        res = json.loads(r["result_json"]) if r else {}
+    except Exception:
+        return []
+    acts = list((res.get("coordinator") or {}).get("azioni") or [])
+    for a in (res.get("agents") or {}).values():
+        acts += (a or {}).get("azioni") or []
+    return remediation.diagnose_from_ai(acts, set(names))
+
+
+def diag_recent_keys():
+    try:
+        with db() as c:
+            return {(r["host"], (r["arg"] or "").split("@")[0]) for r in c.execute(
+                "SELECT host,arg FROM remediation_ops WHERE playbook='diagnose' AND status IN "
+                "('eseguita','fallita','pianificata','in_corso') AND ts>?",
+                (int(time.time()) - remediation.DIAG_REPEAT_S,))}
+    except Exception:
+        return set()
 
 
 def maint_rows():
@@ -3247,6 +3716,10 @@ def _finish_op(oid, x, res, t0, actor):
     e = remediation.learn_update(learn_load().get(key), st, ms, int(time.time()),
                                  remediation.BY_ID[x["playbook"]].get("suppress", True))
     learn_save(key[0], key[1], e)
+    if x["playbook"] == "reboot" and st == "eseguita":
+        maint_auto_reboot(oid, x["host"], int(t0), ms)
+    if x["playbook"] == "diagnose" and res.get("ok"):
+        diag_followup(oid, x, res)
     log_action(actor, x["host"], "remediate %s%s" % (x["playbook"], (" " + x["arg"]) if x.get("arg") else ""),
                res.get("ok"), res.get("output") or res.get("error"))
     _rem_state["current"] = None
@@ -3274,6 +3747,12 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
         learn, gates = learn_load(), cfg.get("gates") or {}
         gate_of = lambda x: remediation.gate(x["playbook"], gates, learn.get((x["playbook"], x["host"])))
         cands = remediation.plan(k, ann, learn, now, local_day(now))
+        planned_diag = {(x["host"], (x.get("arg") or "").split("@")[0]) for x in cands if x["playbook"] == "diagnose"}
+        cands += [x for x in ai_diag_candidates(names) if (x["host"], x["arg"]) not in planned_diag
+                  and not _host_in_maint_today(ann, x["host"])]
+        recent = diag_recent_keys()
+        cands = [x for x in cands if x["playbook"] != "diagnose"
+                 or (x["host"], (x.get("arg") or "").split("@")[0]) not in recent]
         with db() as c:
             approved = [dict(r) for r in c.execute("SELECT * FROM remediation_ops WHERE status='approvata' ORDER BY id")]
         akeys = {(r["host"], r["playbook"], r["arg"]) for r in approved}
@@ -3291,7 +3770,8 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
                 if not is_appr:
                     rem_insert(run_id, x, "saltata", "automatismo disattivato in Config")
                 continue
-            if halted or n_exec >= int(cfg["max_actions"]) or dry:
+            ro = x["playbook"] == "diagnose"  # sola lettura: fuori dal limite e dallo stop-al-primo-errore
+            if (not ro and (halted or n_exec >= int(cfg["max_actions"]))) or dry:
                 why = ("simulazione" if dry else "sequenza fermata dopo l'errore su %s" % halted if halted
                        else "limite di %s azioni per notte" % cfg["max_actions"])
                 if not is_appr:
@@ -3302,9 +3782,10 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
             else:
                 oid = rem_insert(run_id, x, "pianificata")
             st = _exec_op(oid, x, "notturna" if trigger == "notturna" else "remediation")
-            n_exec += 1
-            if st == "fallita":
-                halted = x["host"]
+            if not ro:
+                n_exec += 1
+                if st == "fallita":
+                    halted = x["host"]
         if n_exec and not dry:
             time.sleep(45)  # la sonda rilegge lo stato aggiornato
             k = compute_fleet_kpis()
@@ -3347,8 +3828,13 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
         _rem_lock.release()
 
 
+def _host_in_maint_today(ann, host):
+    return remediation._host_in_maintenance(ann.get(host) or [], local_day())
+
+
 def rem_resume():
     """All'avvio del monitor chiude le operazioni rimaste 'in corso' (es. riavvio del server del monitor)."""
+    maint_backfill_reboots()
     try:
         with db() as c:
             c.execute("UPDATE remediation_ops SET status='in_attesa' WHERE status='proposta'")
@@ -3511,7 +3997,41 @@ def metrics_loop():
         time.sleep(3600)  # ricontrolla la staleness ogni ora
 
 
+def cli(argv):
+    """Emergenza (a monitor fermo): python3 app.py users | unlock U | reset-mfa U | reset-password U"""
+    init_db()
+    load_users()
+    cmd, un = argv[0], (argv[1] if len(argv) > 1 else "")
+    if cmd == "users":
+        for n, r in sorted(USERS.items()):
+            p = user_public(n, r)
+            print("%-20s %-9s %-9s mfa=%s" % (n, p["role"], p["status"], "sì" if p["mfa"] else "no"))
+        return 0
+    rec = USERS.get(un)
+    if cmd not in ("unlock", "reset-mfa", "reset-password") or not rec:
+        print(cli.__doc__)
+        return 2
+    m = umeta(rec)
+    m.update(failed=0, locked_until=0)
+    if cmd == "reset-mfa":
+        for k in ("totp", "totp_last", "recovery", "mfa_since"):
+            m.pop(k, None)
+        m["mfa"] = False
+    if cmd == "reset-password":
+        tmp = authx.temp_password()
+        set_password(rec, tmp, must_change=True)
+        print("password temporanea:", tmp)
+    rec["status"] = "active" if rec.get("status") == "disabled" else rec.get("status")
+    save_users()
+    sess_revoke(un)
+    audit("cli", "cli_" + cmd.replace("-", "_"), un, "locale", True)
+    print("ok:", cmd, un)
+    return 0
+
+
 def main():
+    if len(sys.argv) > 1:
+        sys.exit(cli(sys.argv[1:]))
     init_db()
     load_hosts()
     load_users()

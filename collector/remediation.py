@@ -20,6 +20,10 @@ RISKS = ("low", "medium", "high")
 RISK_LABEL = {"low": "basso", "medium": "medio", "high": "alto"}
 
 CATALOG = [
+    {"id": "diagnose", "risk": "low", "title": "Diagnosi anomalia (sola lettura)",
+     "descr": "Raccoglie boot, spegnimenti, journal del boot precedente, errori kernel, OOM, logind, rete, "
+              "unit fallite e container fermi attorno all'evento e ne deduce la causa. Non modifica nulla.",
+     "trigger": "evento non annotato nei KPI o anomalia segnalata dall'AI senza playbook", "suppress": False},
     {"id": "security-patches", "risk": "low", "title": "Patch di sicurezza",
      "descr": "apt-get update + unattended-upgrade (solo origini di sicurezza configurate). Nessun riavvio.",
      "trigger": "ogni notte (chiude il ritardo fra lista pacchetti e aggiornamenti automatici)", "suppress": False},
@@ -112,25 +116,34 @@ def maint_by_host(rows, hosts):
     return out
 
 
-def apply_maintenance(days, ann):
+def apply_maintenance(days, ann, interval=15):
     """Applica le annotazioni ai riepiloghi giornalieri di UN host (in place).
-    manutenzione: riavvii/downtime/container del periodo non contano nei KPI
-    (restano visibili come *_planned). risolto: i numeri restano, l'evento e' noto."""
+    manutenzione e risolto: riavvii/downtime/container coperti non abbassano KPI e punteggi;
+    restano visibili come *_planned / *_excluded (i KPI espongono anche il valore grezzo).
+    max_s (opzionale, es. riavvio approvato): esclude al massimo quella durata di fermo nel
+    giorno, cosi' un fermo diverso nello stesso giorno resta conteggiato."""
     for d in days:
         day = d.get("day")
         for m in ann:
-            if m.get("kind") != "manutenzione" or not day or not covers(m, day):
+            if m.get("kind") not in KINDS or not day or not covers(m, day):
                 continue
             sc = m.get("scope")
             if sc in ("tutto", "riavvii") and d.get("reboots"):
                 d["reboots_planned"] = (d.get("reboots_planned") or 0) + d["reboots"]
                 d["reboots"] = 0
             if sc in ("tutto", "downtime") and d.get("polls_fail"):
-                d["polls_fail_planned"] = (d.get("polls_fail_planned") or 0) + d["polls_fail"]
-                d["polls_fail"] = 0
-                d["outages"] = 0
-                d["downtime_s"] = 0
-                d["availability_pct"] = 100.0 if d.get("polls_ok") else d.get("availability_pct")
+                cap = int(m["max_s"]) // max(1, int(interval)) + 1 if m.get("max_s") else None
+                excl = d["polls_fail"] if cap is None else min(d["polls_fail"], cap)
+                d["polls_fail_planned"] = (d.get("polls_fail_planned") or 0) + excl
+                d["polls_fail"] -= excl
+                d["outages_excluded"] = (d.get("outages_excluded") or 0) + (
+                    (d.get("outages") or 0) if not d["polls_fail"] else min(1, d.get("outages") or 0))
+                if d["polls_fail"]:
+                    d["downtime_residual"] = True
+                d["outages"] = 0 if not d["polls_fail"] else max(0, (d.get("outages") or 0) - 1)
+                d["downtime_s"] = d["polls_fail"] * interval
+                tot = (d.get("polls_ok") or 0) + d["polls_fail"]
+                d["availability_pct"] = round((d.get("polls_ok") or 0) / tot * 100.0, 3) if tot else d.get("availability_pct")
             if sc in ("tutto", "container") and d.get("cont_degraded_pct"):
                 d["cont_degraded_planned"] = d["cont_degraded_pct"]
                 d["cont_degraded_pct"] = 0.0
@@ -148,11 +161,20 @@ def residual_scopes(days, ann):
             return any(covers(m, day) and m.get("scope") in ("tutto", scope) for m in ann)
         if (d.get("reboots") or 0) > 0 and not cov("riavvii"):
             res.add("riavvii")
-        if (d.get("polls_fail") or 0) > 0 and not cov("downtime"):
+        if (d.get("polls_fail") or 0) > 0 and (d.get("downtime_residual") or not cov("downtime")):
             res.add("downtime")
         if (d.get("cont_degraded_pct") or 0) > 0 and not cov("container"):
             res.add("container")
     return res
+
+
+def residual_days(days, ann):
+    """{ambito: ultimo giorno} degli eventi non coperti (per indirizzare la diagnosi)."""
+    out = {}
+    for d in days:
+        for sc in residual_scopes([d], ann):
+            out[sc] = d.get("day")
+    return out
 
 
 def annotations_for_agents(ann, since_day):
@@ -245,6 +267,12 @@ def plan(kpis, ann_by_host, learn, now, today):
             pk = ", ".join((u.get("reboot_pkgs") or [])[:4])
             cs.append(_cand(n, "reboot", "riavvio richiesto da %d gg%s" % (u.get("reboot_pending_days") or 0,
                                                                             (" (" + pk + ")") if pk else "")))
+        rdays = h.get("residual_days") or {}
+        for sc in h.get("residual") or []:
+            if sc in DIAG_SCOPES:
+                day = rdays.get(sc)
+                cs.append(_cand(n, "diagnose", "evento non annotato: %s%s" % (sc, (" del " + day) if day else ""),
+                                sc + ("@" + day if day and DAY_RE.match(day) else "")))
         for x in cs:
             e = learn.get((x["playbook"], n)) or {}
             if e.get("suppressed_until") and e["suppressed_until"] > now:
@@ -257,6 +285,50 @@ def plan(kpis, ann_by_host, learn, now, today):
     hosts = [h["host"] for h in kpis.get("hosts", [])]
     out.sort(key=lambda x: (hosts.index(x["host"]) if x["host"] in hosts else 99, order[x["playbook"]]))
     return out
+
+
+# ---------------------------------------------------------------- diagnosi
+DIAG_SCOPES = ("downtime", "riavvii", "container", "unit", "aggiornamenti", "logind", "oom", "generale")
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DIAG_REPEAT_S = 7 * 86400   # stessa diagnosi (host, ambito) al massimo una volta a settimana
+_DIAG_RX = [("logind", r"logind|sessio"), ("oom", r"\boom\b|out of memory|memoria esaurita"),
+            ("riavvii", _SCOPE_RE["riavvii"]), ("downtime", _SCOPE_RE["downtime"] + r"|uptime|instabil|affidabil"),
+            ("container", _SCOPE_RE["container"]), ("unit", r"\bunit\b|servizi[oi] fallit|failed"),
+            ("aggiornamenti", _SCOPE_RE["aggiornamenti"])]
+
+
+def diag_scope(text):
+    for sc, rx in _DIAG_RX:
+        if re.search(rx, text or "", re.I):
+            return sc
+    return "generale"
+
+
+def diagnose_from_ai(actions, hosts):
+    """Azioni AI (gia' validate) su un host reale e senza playbook del catalogo -> diagnosi notturna
+    in sola lettura. L'AI non sceglie comandi: si ricava solo l'ambito da indagare."""
+    out, seen = [], set()
+    for a in actions or []:
+        h = a.get("host")
+        if h not in hosts or a.get("playbook"):
+            continue
+        sc = diag_scope(a.get("azione"))
+        if (h, sc) in seen:
+            continue
+        seen.add((h, sc))
+        x = _cand(h, "diagnose", "segnalato dall'AI: " + (a.get("azione") or "")[:160], sc)
+        x["source"] = "ai"
+        out.append(x)
+    return out
+
+
+def diag_followup(res):
+    """Dal referto della diagnosi: playbook del catalogo suggerito (o None)."""
+    a = (res or {}).get("after") or {}
+    pb, arg = a.get("suggerito"), a.get("suggerito_arg")
+    if pb not in BY_ID or pb == "diagnose" or (arg is not None and not UNIT_RE.match(str(arg))):
+        return None
+    return pb, arg
 
 
 # ---------------------------------------------------------------- validatore azioni AI

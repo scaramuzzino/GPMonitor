@@ -32,6 +32,24 @@
   .note{background:#0d2137;border:1px solid var(--accent);border-radius:8px;padding:9px 11px;
         font-size:12px;color:var(--fg);margin-bottom:6px;display:none}
   .note.on{display:block}
+  .step{display:none}.step.on{display:block}
+  .hint{color:var(--mut);font-size:12.5px;margin:4px 0 2px}
+  .code{font:600 24px/1 ui-monospace,Menlo,monospace;letter-spacing:.35em;text-align:center}
+  .qr{background:#fff;border-radius:10px;padding:8px;width:max-content;margin:12px auto}
+  .qr svg{display:block;width:220px;height:220px}
+  .secret{font:13px ui-monospace,Menlo,monospace;word-break:break-all;background:#0d1117;border:1px dashed var(--line);
+          border-radius:8px;padding:8px 10px;text-align:center;user-select:all}
+  .codes{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin:12px 0;
+         font:14px ui-monospace,Menlo,monospace;background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+  .row2{display:flex;gap:8px;margin-top:10px}
+  .row2 button{flex:1;background:#0d1117;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px;cursor:pointer;font-size:12.5px}
+  .row2 button:hover{border-color:var(--accent)}
+  .lnk{color:var(--accent);cursor:pointer;font-size:12.5px;text-align:center;margin-top:12px;user-select:none}
+  .chk{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--fg);margin-top:6px;text-transform:none;letter-spacing:0}
+  .chk input{width:auto}
+  .meter{height:4px;border-radius:3px;background:var(--line);margin-top:6px;overflow:hidden}
+  .meter i{display:block;height:100%;width:0;background:var(--bad);transition:width .2s}
+  .stepn{font-size:11px;color:var(--accent);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -48,67 +66,156 @@
     </svg>
     <h1>GP&nbsp;monitor</h1>
   </div>
-  <div class="sub">accesso riservato</div>
+  <div class="sub" id="sub">accesso riservato · autenticazione a due fattori obbligatoria</div>
 
-  <div class="note" id="setupNote">Nessun account presente: il <b>primo registrato diventa amministratore</b> ed è subito attivo.</div>
-
-  <div class="tabs">
-    <div class="tab on" id="tabLogin">Accedi</div>
-    <div class="tab" id="tabReg">Registrati</div>
+  <!-- 1. credenziali -->
+  <div class="step on" id="sCred">
+    <div class="note" id="setupNote">Nessun account presente: crea l'<b>amministratore iniziale</b>. Subito dopo configurerai l'MFA.</div>
+    <label>Utente</label>
+    <input id="user" autocomplete="username" autofocus>
+    <label>Password</label>
+    <input id="pass" type="password" autocomplete="current-password">
+    <div class="hint" id="pwHint" style="display:none">almeno 12 caratteri, non contenere il nome utente</div>
+    <button class="go" id="goCred">Continua</button>
   </div>
 
-  <label>Utente</label>
-  <input id="user" autocomplete="username" autofocus>
-  <label>Password</label>
-  <input id="pass" type="password" autocomplete="current-password">
+  <!-- 2a. codice MFA -->
+  <div class="step" id="sMfa">
+    <div class="stepn">secondo fattore</div>
+    <div class="hint" id="mfaHint">Inserisci il codice a 6 cifre della tua app di autenticazione.</div>
+    <input id="mfaCode" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+    <input id="recCode" style="display:none;margin-top:8px" autocomplete="off" placeholder="codice di recupero (xxxxx-xxxxx)">
+    <button class="go" id="goMfa">Verifica</button>
+    <div class="lnk" id="useRec">non hai il telefono? usa un codice di recupero</div>
+  </div>
 
-  <button class="go" id="go">Accedi</button>
+  <!-- 2b. configurazione MFA -->
+  <div class="step" id="sSetup">
+    <div class="stepn">configura l'MFA · obbligatorio</div>
+    <div class="hint">Inquadra il QR con Google Authenticator, 1Password, Authy o Microsoft Authenticator, poi inserisci il codice che compare.</div>
+    <div class="qr" id="qr"></div>
+    <div class="hint">oppure inserisci a mano la chiave:</div>
+    <div class="secret" id="secret"></div>
+    <label>Codice dall'app</label>
+    <input id="setupCode" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+    <button class="go" id="goSetup">Attiva MFA</button>
+  </div>
+
+  <!-- 3. codici di recupero -->
+  <div class="step" id="sRec">
+    <div class="stepn">codici di recupero</div>
+    <div class="hint">Ognuno vale <b>una sola volta</b> e serve se perdi il telefono. Salvali ora in un posto sicuro (es. 1Password): non verranno più mostrati.</div>
+    <div class="codes" id="codes"></div>
+    <div class="row2"><button id="cpCodes">copia</button><button id="dlCodes">scarica .txt</button></div>
+    <label class="chk"><input type="checkbox" id="recOk"> li ho salvati</label>
+    <button class="go" id="goRec" disabled style="opacity:.5">Continua</button>
+  </div>
+
+  <!-- 4. cambio password obbligatorio -->
+  <div class="step" id="sPw">
+    <div class="stepn">nuova password</div>
+    <div class="hint">Devi impostare una nuova password: almeno 12 caratteri, non deve contenere il nome utente. Consigliata una frase di 4 parole.</div>
+    <label>Nuova password</label>
+    <input id="np1" type="password" autocomplete="new-password">
+    <div class="meter"><i id="npm"></i></div>
+    <label>Ripeti</label>
+    <input id="np2" type="password" autocomplete="new-password">
+    <button class="go" id="goPw">Salva e accedi</button>
+  </div>
+
   <div class="msg" id="msg"></div>
+  <div class="lnk" id="restart" style="display:none">↺ ricomincia</div>
 </div>
 
 <script>
-let mode = "login";
 const $ = id => document.getElementById(id);
+let CH = null, SETUP = false, USER = "", CODES = [];
 
-function setMode(m){
-  mode = m;
-  $("tabLogin").classList.toggle("on", m==="login");
-  $("tabReg").classList.toggle("on", m==="reg");
-  $("go").textContent = m==="login" ? "Accedi" : "Registrati";
-  $("pass").autocomplete = m==="login" ? "current-password" : "new-password";
-  $("msg").textContent = "";
+function show(id){
+  for(const s of ["sCred","sMfa","sSetup","sRec","sPw"]) $(s).classList.toggle("on", s===id);
+  $("restart").style.display = id==="sCred" ? "none" : "";
+  const f = {sCred:"user",sMfa:"mfaCode",sSetup:"setupCode",sPw:"np1"}[id];
+  if(f) setTimeout(()=>$(f).focus(), 30);
 }
-$("tabLogin").onclick = ()=>setMode("login");
-$("tabReg").onclick = ()=>setMode("reg");
+function msg(t, ok){ $("msg").className = "msg"+(t?(ok?" ok":" err"):""); $("msg").textContent = t||""; }
 
-async function submit(){
-  const username = $("user").value.trim();
-  const password = $("pass").value;
-  const msg = $("msg");
-  msg.className = "msg"; msg.textContent = "…";
-  if(!username || !password){ msg.className="msg err"; msg.textContent="inserisci utente e password"; return; }
-  try{
-    const r = await fetch("/api/"+(mode==="login"?"login":"register"),
-      {method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({username,password})});
-    const j = await r.json();
-    if(!r.ok){ msg.className="msg err"; msg.textContent=j.error||"errore"; return; }
-    if(j.status==="pending"){
-      msg.className="msg ok";
-      msg.textContent="registrazione ricevuta: in attesa di approvazione dell'amministratore";
-      setMode("login"); return;
-    }
-    // login riuscito (o primo utente admin auto-loggato)
-    location.href = "/";
-  }catch(e){ msg.className="msg err"; msg.textContent="errore di rete"; }
+async function post(path, body){
+  const r = await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  let j = {}; try{ j = await r.json(); }catch(e){}
+  return {ok:r.ok, status:r.status, j};
 }
-$("go").onclick = submit;
-$("pass").addEventListener("keydown", e=>{ if(e.key==="Enter") submit(); });
-$("user").addEventListener("keydown", e=>{ if(e.key==="Enter") $("pass").focus(); });
 
-// se non esistono account, mostra il pannello "primo = admin" e apri la registrazione
-fetch("/api/authstate").then(r=>r.json()).then(s=>{
-  if(s.needs_setup){ $("setupNote").classList.add("on"); setMode("reg"); }
+function handle(res){
+  const j = res.j;
+  if(!res.ok){
+    msg((j.error||"errore")+(j.left!=null?` · tentativi rimasti: ${j.left}`:""));
+    if(j.restart){ CH=null; show("sCred"); $("pass").value=""; }
+    return;
+  }
+  msg("");
+  if(j.challenge) CH = j.challenge;
+  if(j.stage==="done"){ msg("accesso riuscito", true); location.href = "/"; return; }
+  if(j.stage==="mfa"){ $("mfaCode").value=""; show("sMfa"); return; }
+  if(j.stage==="setup"){ $("qr").innerHTML = j.qr; $("secret").textContent = (j.secret||"").replace(/(.{4})/g,"$1 ").trim(); $("setupCode").value=""; show("sSetup"); return; }
+  if(j.stage==="recovery"){ CODES = j.codes||[]; $("codes").innerHTML = CODES.map(c=>`<span>${c}</span>`).join(""); $("recOk").checked=false; recOkSync(); show("sRec"); return; }
+  if(j.stage==="password"){ $("np1").value=""; $("np2").value=""; show("sPw"); return; }
+}
+
+async function goCred(){
+  USER = $("user").value.trim(); const password = $("pass").value;
+  if(!USER || !password){ msg("inserisci utente e password"); return; }
+  msg("…", true);
+  try{ handle(await post(SETUP?"/api/register":"/api/login", {username:USER, password})); }
+  catch(e){ msg("errore di rete"); }
+}
+let BUSY = false;
+async function step(body){
+  if(BUSY) return;
+  BUSY = true; msg("…", true);
+  try{ handle(await post("/api/login/step", Object.assign({challenge:CH}, body))); }
+  catch(e){ msg("errore di rete"); }
+  finally{ BUSY = false; }
+}
+function digits(id){ return $(id).value.replace(/\D/g,""); }
+function goMfa(){
+  if($("recCode").style.display!=="none" && $("recCode").value.trim()) return step({recovery:$("recCode").value.trim()});
+  if(digits("mfaCode").length!==6){ msg("il codice ha 6 cifre"); return; }
+  step({code:digits("mfaCode")});
+}
+function goSetup(){ if(digits("setupCode").length!==6){ msg("il codice ha 6 cifre"); return; } step({code:digits("setupCode")}); }
+function recOkSync(){ const b=$("goRec"); b.disabled=!$("recOk").checked; b.style.opacity=b.disabled?.5:1; }
+function strength(p){ let s=Math.min(60, p.length*4); for(const re of [/[a-z]/,/[A-Z]/,/\d/,/[^A-Za-z0-9]/]) if(re.test(p)) s+=10; return Math.min(100,s); }
+function goPw(){
+  const a=$("np1").value, b=$("np2").value;
+  if(a.length<12){ msg("almeno 12 caratteri"); return; }
+  if(a!==b){ msg("le due password non coincidono"); return; }
+  step({new_password:a});
+}
+
+$("goCred").onclick = goCred;
+$("goMfa").onclick = goMfa;
+$("goSetup").onclick = goSetup;
+$("goRec").onclick = ()=>step({ack:true});
+$("goPw").onclick = goPw;
+$("recOk").onchange = recOkSync;
+$("useRec").onclick = ()=>{ const on=$("recCode").style.display==="none";
+  $("recCode").style.display = on?"":"none"; $("mfaCode").style.display = on?"none":"";
+  $("useRec").textContent = on ? "usa il codice dell'app" : "non hai il telefono? usa un codice di recupero";
+  (on?$("recCode"):$("mfaCode")).focus(); };
+$("restart").onclick = ()=>{ CH=null; msg(""); $("pass").value=""; show("sCred"); };
+$("cpCodes").onclick = ()=>{ navigator.clipboard && navigator.clipboard.writeText(CODES.join("\n")).then(()=>msg("copiati negli appunti", true)); };
+$("dlCodes").onclick = ()=>{ const a=document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["GPMonitor - codici di recupero MFA per "+USER+"\n\n"+CODES.join("\n")+"\n"],{type:"text/plain"}));
+  a.download = "gpmonitor-recovery-"+USER+".txt"; a.click(); };
+$("np1").oninput = ()=>{ const v=strength($("np1").value), m=$("npm"); m.style.width=v+"%";
+  m.style.background = v<60?"var(--bad)":v<85?"#d29922":"var(--ok)"; };
+for(const [inp, fn] of [["user",goCred],["pass",goCred],["mfaCode",goMfa],["recCode",goMfa],["setupCode",goSetup],["np2",goPw]])
+  $(inp).addEventListener("keydown", e=>{ if(e.key==="Enter") fn(); });
+for(const id of ["mfaCode","setupCode"]) $(id).addEventListener("input", e=>{ if(digits(id).length===6) (id==="mfaCode"?goMfa:goSetup)(); });
+
+fetch("/api/authstate").then(r=>r.json()).then(j=>{
+  if(j.needs_setup){ SETUP=true; $("setupNote").classList.add("on"); $("pwHint").style.display="";
+    $("goCred").textContent="Crea amministratore"; $("pass").autocomplete="new-password"; }
 }).catch(()=>{});
 </script>
 </body>

@@ -101,10 +101,11 @@ class MaintenanceTest(unittest.TestCase):
         self.assertEqual(days[1]["reboots"], 1)
         self.assertEqual(R.residual_scopes(days, ann), {"riavvii"})
 
-    def test_resolved_keeps_numbers(self):
+    def test_resolved_excluded_but_raw_kept(self):
         days = [{"day": "2026-12-04", "polls_ok": 10, "polls_fail": 5}]
         R.apply_maintenance(days, [{"kind": "risolto", "scope": "downtime", "day_from": "2026-12-04"}])
-        self.assertEqual(days[0]["polls_fail"], 5)
+        self.assertEqual(days[0]["polls_fail"], 0)
+        self.assertEqual(days[0]["polls_fail_planned"], 5)
 
 
 class ValidatorTest(unittest.TestCase):
@@ -137,6 +138,121 @@ class ValidatorTest(unittest.TestCase):
     def test_unplanned_playbook_cleared(self):
         k, _ = R.validate_actions([{"host": "G2", "azione": "patch", "playbook": "reboot"}], ["G2"], {}, set())
         self.assertIsNone(k[0]["playbook"])
+
+
+class MaintenanceKpiTest(unittest.TestCase):
+    def day(self, **kw):
+        d = {"day": "2026-12-04", "polls_ok": 5000, "polls_fail": 480, "outages": 1, "downtime_s": 7200,
+             "availability_pct": 91.24, "reboots": 0}
+        d.update(kw)
+        return d
+
+    def test_resolved_downtime_excluded_raw_kept(self):
+        import fleet_kpi
+        days = [self.day()]
+        R.apply_maintenance(days, [{"kind": "risolto", "scope": "downtime", "day_from": "2026-12-04"}])
+        self.assertEqual(days[0]["polls_fail"], 0)
+        self.assertEqual(days[0]["outages"], 0)
+        k = fleet_kpi.host_kpis("h", days, {}, True, None, NOW)
+        self.assertEqual(k["stability"]["availability_30d"], 100.0)
+        self.assertAlmostEqual(k["stability"]["availability_30d_raw"], 5000 / 5480 * 100, places=2)
+        self.assertEqual(k["stability"]["outages_excluded_30d"], 1)
+        self.assertEqual(R.residual_scopes(days, [{"kind": "risolto", "scope": "downtime", "day_from": "2026-12-04"}]), set())
+
+    def test_max_s_caps_exclusion_and_leaves_residual(self):
+        days = [self.day(polls_fail=100)]
+        ann = [{"kind": "manutenzione", "scope": "downtime", "day_from": "2026-12-04", "max_s": 300}]
+        R.apply_maintenance(days, ann, 15)
+        self.assertEqual(days[0]["polls_fail"], 100 - 21)
+        self.assertEqual(days[0]["polls_fail_planned"], 21)
+        self.assertIn("downtime", R.residual_scopes(days, ann))
+        self.assertEqual(R.residual_days(days, ann), {"downtime": "2026-12-04"})
+
+    def test_max_s_covers_whole_reboot(self):
+        days = [self.day(polls_fail=18, outages=1)]
+        ann = [{"kind": "manutenzione", "scope": "downtime", "day_from": "2026-12-04", "max_s": 600}]
+        R.apply_maintenance(days, ann, 15)
+        self.assertEqual((days[0]["polls_fail"], days[0]["outages"]), (0, 0))
+        self.assertEqual(R.residual_scopes(days, ann), set())
+
+
+class DiagnoseTest(unittest.TestCase):
+    def test_plan_queues_diagnosis_for_residual_with_day(self):
+        h = host("a")
+        h["residual"], h["residual_days"] = ["downtime"], {"downtime": "2026-12-04"}
+        c = [x for x in R.plan({"hosts": [h]}, {}, {}, NOW, "2026-12-09") if x["playbook"] == "diagnose"]
+        self.assertEqual(len(c), 1)
+        self.assertEqual(c[0]["arg"], "downtime@2026-12-04")
+        self.assertEqual(c[0]["risk"], "low")
+        self.assertTrue(R.UNIT_RE.match(c[0]["arg"]))
+
+    def test_diagnose_gate_auto_and_not_suppressed(self):
+        self.assertEqual(R.gate("diagnose"), "auto")
+        self.assertFalse(R.BY_ID["diagnose"]["suppress"])
+
+    def test_ai_actions_without_playbook_become_diagnosis(self):
+        acts = [{"host": "web5", "azione": "Monitorare la disponibilità ridotta e l'uptime anomalo"},
+                {"host": "web5", "azione": "verificare instabilità"},
+                {"host": "web1", "azione": "patch", "playbook": "security-patches"},
+                {"host": "nope", "azione": "x"},
+                {"host": "*", "azione": "generale"}]
+        out = R.diagnose_from_ai(acts, {"web5", "web1"})
+        self.assertEqual([(x["host"], x["arg"], x["source"]) for x in out], [("web5", "downtime", "ai")])
+
+    def test_scope_from_text(self):
+        self.assertEqual(R.diag_scope("errori logind"), "logind")
+        self.assertEqual(R.diag_scope("riavvii inattesi"), "riavvii")
+        self.assertEqual(R.diag_scope("qualcosa di strano"), "generale")
+
+    def test_followup_only_catalog_and_safe_arg(self):
+        ok = {"after": {"suggerito": "restart-unit", "suggerito_arg": "systemd-logind.service"}}
+        self.assertEqual(R.diag_followup(ok), ("restart-unit", "systemd-logind.service"))
+        self.assertIsNone(R.diag_followup({"after": {"suggerito": "rm -rf"}}))
+        self.assertIsNone(R.diag_followup({"after": {"suggerito": "diagnose"}}))
+        self.assertIsNone(R.diag_followup({"after": {"suggerito": "reset-failed", "suggerito_arg": "a;b c"}}))
+        self.assertIsNone(R.diag_followup({}))
+
+
+class RunnerDiagnoseTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "gaction", os.path.join(os.path.dirname(__file__), "..", "gpmon-action.py"))
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+
+    def test_hardware_errors_win(self):
+        r = self.m.diag_classify("downtime", {"hw": ["kernel: nvme0: I/O error"], "boots_in_window": [{"prev_clean": True}]})
+        self.assertEqual(r["gravita"], "alta")
+        self.assertTrue(r["da_investigare"])
+
+    def test_unclean_shutdown(self):
+        r = self.m.diag_classify("riavvii", {"boots_in_window": [{"first": "2026-12-04", "prev_clean": False, "line": "b"}]})
+        self.assertIn("non pulito", r["causa"])
+
+    def test_planned_reboot_closed(self):
+        r = self.m.diag_classify("riavvii", {"boots_in_window": [{"prev_clean": True, "prev_gpmon": True, "line": "b"}]})
+        self.assertFalse(r["da_investigare"])
+        self.assertIn("pianificato", r["causa"])
+
+    def test_logind_suggests_restart(self):
+        r = self.m.diag_classify("logind", {"logind": ["Failed to start session"]})
+        self.assertEqual((r["suggerito"], r["suggerito_arg"]), ("restart-unit", "systemd-logind.service"))
+
+    def test_nothing_found_downtime_points_to_network(self):
+        r = self.m.diag_classify("downtime", {})
+        self.assertIn("solo dal monitor", r["causa"])
+
+    def test_redaction(self):
+        l = self.m._redact("sudo[1]: u : COMMAND=/bin/sh -c 'echo x' password=abc token: zzz")
+        self.assertNotIn("echo", l)
+        self.assertNotIn("abc", self.m._redact("login password=abc"))
+        self.assertNotIn("zzz", self.m._redact("x token: zzz"))
+
+    def test_invalid_scope_rejected(self):
+        self.assertEqual(self.m.diagnose("rm@x")[0], None)
+        self.assertEqual(self.m.diagnose("downtime@2026-1-1")[0], None)
 
 
 if __name__ == "__main__":

@@ -85,9 +85,9 @@ APT_ENV = dict(os.environ, DEBIAN_FRONTEND="noninteractive", NEEDRESTART_MODE="l
 APT_OPTS = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "-y", "-q"]
 
 
-def rem_out(action, ok_, changed, before, after, output):
+def rem_out(action, ok_, changed, before, after, output, limit=6000):
     print(json.dumps({"ok": bool(ok_), "action": action, "changed": bool(changed),
-                      "before": before, "after": after, "output": (output or "").strip()[-6000:]}))
+                      "before": before, "after": after, "output": (output or "").strip()[-limit:]}))
 
 
 def _apt_busy():
@@ -172,11 +172,166 @@ def _state():
             "containers_down": c.get("down")}
 
 
+# ---------------------------------------------------------------- diagnosi (sola lettura)
+DIAG_SCOPES = ("downtime", "riavvii", "container", "unit", "aggiornamenti", "logind", "oom", "generale")
+_HW_RX = re.compile(r"kernel panic|watchdog: BUG|soft lockup|hung_task|blocked for more than|Machine check|mce: \[|"
+                    r"Hardware Error|I/O error|EXT4-fs error|XFS .*error|nvme.*(timeout|reset)|ata\d+.*(failed|error)|"
+                    r"Call Trace", re.I)
+_OOM_RX = re.compile(r"Out of memory|oom-kill|invoked oom-killer", re.I)
+_CLEAN_RX = re.compile(r"systemd-shutdown|Reached target .*(Reboot|Power-Off|Shutdown|Halt)|"
+                       r"Journal stopped|reboot: (Restarting|Power down)|Stopped target .*Multi-User", re.I)
+_NET_RX = re.compile(r"(link|carrier) (down|lost)|DERP|magicsock.*(timeout|error)|health\(warnable", re.I)
+
+
+_REDACT = [(re.compile(r"COMMAND=.*"), "COMMAND=[omesso]"),
+           (re.compile(r"(?i)\b(pass(?:word|wd)?|token|secret|api[_-]?key|authorization)([=:]\s*)\S+"), r"\1\2[omesso]")]
+
+
+def _redact(l):
+    for rx, sub in _REDACT:
+        l = rx.sub(sub, l)
+    return l[:300]
+
+
+def _lines(t, rx=None, n=12):
+    out = [_redact(l) for l in (t or "").splitlines() if l.strip() and (rx is None or rx.search(l))]
+    return out[-n:]
+
+
+def _boots():
+    rc, out = run(["journalctl", "--list-boots", "--no-pager", "-q"], timeout=60)
+    boots = []
+    for l in (out or "").splitlines():
+        m = re.match(r"^\s*(-?\d+)\s+([0-9a-f]{32})\s+(.*)$", l)
+        if m:
+            days = re.findall(r"\d{4}-\d{2}-\d{2}", m.group(3))
+            boots.append({"idx": int(m.group(1)), "first": days[0] if days else None,
+                          "last": days[-1] if days else None, "line": l.strip()})
+    return boots
+
+
+def diag_classify(scope, f):
+    """Causa piu' probabile dai fatti raccolti (funzione pura, testabile)."""
+    ev, sug, arg = [], None, None
+    hw = f.get("hw") or []
+    oom = f.get("oom") or []
+    bo = f.get("boots_in_window") or []
+    if hw:
+        ev += hw[-4:]
+        return {"causa": "errori kernel/hardware nei log (%d righe): possibile guasto disco/RAM o blocco del kernel" % len(hw),
+                "gravita": "alta", "evidenze": ev, "suggerito": None, "suggerito_arg": None, "da_investigare": True}
+    if oom:
+        return {"causa": "memoria esaurita: %d eventi OOM nel periodo" % len(oom), "gravita": "media",
+                "evidenze": oom[-4:], "suggerito": None, "suggerito_arg": None, "da_investigare": True}
+    if bo:
+        unclean = [b for b in bo if b.get("prev_clean") is False]
+        planned = [b for b in bo if b.get("prev_gpmon")]
+        if unclean:
+            return {"causa": "spegnimento non pulito prima del boot del %s (crash, reset forzato o "
+                             "perdita di alimentazione/rete del provider)" % unclean[-1].get("first"),
+                    "gravita": "alta", "evidenze": [b.get("line") for b in unclean][-3:] + (unclean[-1].get("tail") or [])[-3:],
+                    "suggerito": None, "suggerito_arg": None, "da_investigare": True}
+        if planned and len(planned) == len(bo):
+            return {"causa": "riavvio pianificato ed eseguito dalla remediation del monitor", "gravita": "bassa",
+                    "evidenze": [b.get("line") for b in planned][-3:], "suggerito": None, "suggerito_arg": None,
+                    "da_investigare": False}
+        return {"causa": "riavvio pulito (comando di un operatore o aggiornamento), nessun errore nei log",
+                "gravita": "bassa", "evidenze": [b.get("line") for b in bo][-3:], "suggerito": None,
+                "suggerito_arg": None, "da_investigare": False}
+    if f.get("logind"):
+        return {"causa": "errori systemd-logind (%d righe)" % len(f["logind"]), "gravita": "media",
+                "evidenze": f["logind"][-4:], "suggerito": "restart-unit", "suggerito_arg": "systemd-logind.service",
+                "da_investigare": False}
+    if f.get("failed_units"):
+        u = f["failed_units"][0]
+        return {"causa": "unit fallite: " + ", ".join(f["failed_units"][:5]), "gravita": "media",
+                "evidenze": f["failed_units"][:5], "suggerito": "reset-failed" if UNIT_RE.match(u) else None,
+                "suggerito_arg": u if UNIT_RE.match(u) else None, "da_investigare": True}
+    if f.get("containers_down"):
+        return {"causa": "container fermi: " + ", ".join(f["containers_down"][:6]), "gravita": "media",
+                "evidenze": f["containers_down"][:6], "suggerito": None, "suggerito_arg": None, "da_investigare": True}
+    if f.get("net") and scope in ("downtime", "generale"):
+        return {"causa": "server acceso ma con problemi di rete/Tailscale nel periodo (%d righe)" % len(f["net"]),
+                "gravita": "media", "evidenze": f["net"][-4:], "suggerito": None, "suggerito_arg": None,
+                "da_investigare": True}
+    if f.get("journal_missing"):
+        return {"causa": "journal non disponibile per il periodo: impossibile stabilire la causa", "gravita": "bassa",
+                "evidenze": [], "suggerito": None, "suggerito_arg": None, "da_investigare": True}
+    return {"causa": "nessuna causa evidente nei log del periodo"
+                     + (" (fermo visto solo dal monitor: rete del provider o del monitor)" if scope == "downtime" else ""),
+            "gravita": "bassa", "evidenze": [], "suggerito": None, "suggerito_arg": None, "da_investigare": scope != "generale"}
+
+
+def diagnose(arg):
+    scope, _, day = (arg or "generale").partition("@")
+    if scope not in DIAG_SCOPES or (day and not re.match(r"^\d{4}-\d{2}-\d{2}$", day)):
+        return None, "ambito non valido"
+    if day:
+        t = time.mktime(time.strptime(day, "%Y-%m-%d"))
+        since, until = day + " 00:00:00", time.strftime("%Y-%m-%d 00:00:00", time.localtime(t + 86400 + 3600))
+    else:
+        since, until = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 7 * 86400)), None
+    win = ["--since", since] + (["--until", until] if until else [])
+    jc = lambda *a, n=400: run(["journalctl", "--no-pager", "-q", "-o", "short-iso", "-n", str(n)] + win + list(a),
+                               timeout=120)[1] or ""
+    f, sec = {}, []
+    boots = _boots()
+    d0, d1 = since[:10], (until or time.strftime("%Y-%m-%d 23:59:59"))[:10]
+    bw = [b for b in boots if b["first"] and d0 <= b["first"] <= d1 and b["idx"] != min(x["idx"] for x in boots)]
+    for b in bw[-4:]:
+        rc, tail = run(["journalctl", "--no-pager", "-q", "-o", "short-iso", "-b", str(b["idx"] - 1), "-n", "40"],
+                       timeout=60)
+        b["prev_clean"] = bool(_CLEAN_RX.search(tail or "")) if (tail or "").strip() else None
+        b["prev_gpmon"] = "gpmon-reboot-" in (tail or "")
+        b["tail"] = _lines(tail, None, 8)
+    f["boots_in_window"] = bw
+    sec.append("== boot (%s → %s)\n" % (d0, d1) + "\n".join(b["line"] for b in boots[-8:]))
+    for b in bw[-4:]:
+        sec.append("== fine del boot precedente a %s (%s)\n" % (b["first"], "pulito" if b["prev_clean"] else
+                   "NON pulito" if b["prev_clean"] is False else "sconosciuto") + "\n".join(b["tail"]))
+    allw = jc("-p", "warning", n=2000)
+    f["journal_missing"] = not allw.strip() and not bw
+    kern = jc("-k", n=2000)
+    f["hw"] = _lines(kern, _HW_RX, 20)
+    f["oom"] = _lines(kern, _OOM_RX, 20)
+    if scope in ("logind", "generale", "downtime"):
+        f["logind"] = _lines(jc("-u", "systemd-logind", "-p", "warning", n=200), None, 20)
+    if scope in ("downtime", "generale"):
+        f["net"] = _lines(jc("-u", "tailscaled", "-u", "systemd-networkd", "-u", "NetworkManager", "-p", "warning",
+                             n=500), _NET_RX, 20)
+    if scope in ("unit", "generale"):
+        rc, o = run(["systemctl", "--failed", "--no-legend", "--plain"], timeout=30)
+        f["failed_units"] = [l.split()[0] for l in (o or "").splitlines() if l.strip()]
+    if scope in ("container", "generale"):
+        rc, o = run(["docker", "ps", "-a", "--filter", "status=exited", "--filter", "status=dead",
+                     "--filter", "status=restarting", "--format", "{{.Names}} {{.Status}}"], timeout=30)
+        f["containers_down"] = [l for l in (o or "").splitlines()
+                                if l.strip() and "runner-" not in l and "Exited (0)" not in l]
+    if scope == "aggiornamenti":
+        rc, o = run(["tail", "-n", "30", "/var/log/unattended-upgrades/unattended-upgrades.log"], timeout=20)
+        sec.append("== unattended-upgrades\n" + (o or ""))
+    for k, t in (("hw", "errori kernel/hardware"), ("oom", "OOM"), ("logind", "logind"), ("net", "rete/Tailscale"),
+                 ("failed_units", "unit fallite"), ("containers_down", "container fermi")):
+        if f.get(k):
+            sec.append("== %s\n" % t + "\n".join(f[k]))
+    sec.append("== warning nel periodo (ultime 25)\n" + "\n".join(_lines(allw, None, 25)))
+    res = diag_classify(scope, f)
+    res.update(ambito=scope, giorno=day or None)
+    return res, "\n\n".join(sec)
+
+
 def remediate(action, pb, arg):
     if pb == "ping":
         return rem_out(action, True, False, None, None, "ok")
     if pb == "boot-status":
         return rem_out(action, True, False, None, _state(), "ok")
+    if pb == "diagnose":
+        if arg is not None and not UNIT_RE.match(arg):
+            return rem_out(action, False, False, None, None, "ambito non valido")
+        res, out = diagnose(arg)
+        if res is None:
+            return rem_out(action, False, False, None, None, out)
+        return rem_out(action, True, True, None, res, out, limit=14000)
     if pb == "reboot":
         before = _state()
         if (before["uptime_s"] or 0) < 600:

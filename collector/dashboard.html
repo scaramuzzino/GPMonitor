@@ -273,6 +273,43 @@
           margin:16px 0 4px;border-top:1px solid var(--line);padding-top:12px}
   .ovl{position:fixed;inset:0;background:#00000099;display:none;align-items:flex-start;justify-content:center;z-index:50}
   .ovl.on{display:flex}
+  #usrOvl{align-items:center;z-index:70} #usrOvl .usrmodal{margin-top:0;width:min(1180px,96vw);max-height:88vh;display:flex;flex-direction:column}
+  #usrBody{overflow:auto;flex:1;min-height:0}
+  .usrsub{color:var(--mut);font-size:12px;margin-left:12px}
+  .utabs{display:flex;gap:6px;margin-bottom:14px;border-bottom:1px solid var(--line);padding-bottom:10px}
+  .utab{padding:6px 14px;border-radius:8px;border:1px solid var(--line);color:var(--mut);cursor:pointer;font-size:13px;user-select:none}
+  .utab.on{color:var(--fg);border-color:var(--accent);background:#0d2137} .utab i{font-style:normal;color:var(--accent);margin-left:4px}
+  .ukpi{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+  .ukpi>div{background:#0d1117;border:1px solid var(--line);border-radius:9px;padding:7px 14px;display:flex;flex-direction:column;min-width:92px}
+  .ukpi>div b{font-size:18px} .ukpi>div span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+  .ukpi .aibtn{margin-left:auto} .ukpi input{flex:1;min-width:240px}
+  .utbl{width:100%;border-collapse:collapse;font-size:13px}
+  .utbl th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);padding:6px 8px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card)}
+  .utbl td{padding:8px;border-bottom:1px solid #1b2129;vertical-align:top}
+  .utbl tr.bad td{background:rgba(248,81,73,.06)}
+  .utbl select{background:#0d1117;color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:3px 6px}
+  .uacts{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+  .uacts button,.ucard button.aibtn{border:1px solid var(--line);border-radius:7px;padding:3px 9px;font-size:12px;background:#0d1117;color:var(--fg);cursor:pointer}
+  .uacts button:hover{border-color:var(--accent);color:var(--accent)} .uacts button.dl:hover{border-color:var(--bad);color:var(--bad)}
+  .ubadge{font-size:11px;padding:1px 8px;border-radius:20px;border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+  .ubadge.ok{color:var(--ok);border-color:rgba(63,185,80,.4)} .ubadge.warn{color:var(--warn);border-color:var(--warn)}
+  .ubadge.bad{color:var(--bad);border-color:rgba(248,81,73,.5)}
+  .umut{color:var(--mut);font-size:11.5px} .umut.warn{color:var(--warn)}
+  .ugrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+  .ucard{background:#0d1117;border:1px solid var(--line);border-radius:11px;padding:14px}
+  .ucard h4{margin:0 0 8px;font-size:14px}
+  .ucard label,.uform label{display:block;font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;margin:9px 0 4px}
+  .ucard input,.uform input,.uform select{width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--line);
+         border-radius:7px;color:var(--fg);padding:7px 9px;font-size:13px}
+  .ucard input:focus,.uform input:focus{outline:none;border-color:var(--accent)} .uform input:disabled{color:var(--mut)}
+  .ukpi input{background:#0d1117;border:1px solid var(--line);border-radius:7px;color:var(--fg);padding:7px 10px}
+  .ucard .aibtn{margin:12px 0 6px}
+  .uform{background:#0d1117;border:1px solid var(--accent);border-radius:11px;padding:12px 14px;margin-bottom:12px;
+         display:grid;grid-template-columns:repeat(4,1fr) auto;gap:0 12px;align-items:end}
+  .uform .fb{display:flex;gap:6px}
+  .utemp,.ucodes{font:600 17px ui-monospace,Menlo,monospace;background:#0d1117;border:1px dashed var(--accent);border-radius:8px;
+         padding:10px;margin-top:12px;text-align:center;user-select:all;letter-spacing:.04em}
+  .ucodes{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;font-size:14px;text-align:left}
   #dlgOvl{z-index:200;align-items:center} #dlgOvl .modal{margin-top:0;width:min(520px,92vw)}
   #dlgOvl .dlgmsg{white-space:pre-wrap;line-height:1.5;color:#c9d1d9;font-size:13.5px}
   #dlgOvl .dlgmsg b{color:var(--fg)} #dlgOvl input{width:100%;margin-top:12px;box-sizing:border-box}
@@ -522,16 +559,18 @@
   /* ---- drawer gestione utenti (slide da destra) ---- */
   .drawer-ovl{position:fixed;inset:0;background:#00000080;display:none;z-index:60}
   .drawer-ovl.on{display:block}
-  .drawer{position:fixed;top:0;right:0;height:100vh;width:min(440px,94vw);background:var(--card);
-          border-left:1px solid var(--line);box-shadow:-14px 0 44px rgba(0,0,0,.55);
-          transform:translateX(100%);transition:transform .22s ease;z-index:61;
+  .drawer{position:fixed;top:50%;left:50%;max-height:88vh;width:min(560px,94vw);background:var(--card);
+          border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 60px rgba(0,0,0,.6);
+          transform:translate(-50%,-50%) scale(.96);opacity:0;pointer-events:none;visibility:hidden;
+          transition:transform .18s ease,opacity .18s ease,visibility 0s linear .18s;z-index:61;
           display:flex;flex-direction:column}
-  .drawer.on{transform:translateX(0)}
+  .drawer.on{transform:translate(-50%,-50%) scale(1);opacity:1;pointer-events:auto;visibility:visible;
+          transition:transform .18s ease,opacity .18s ease}
   .dwh{display:flex;align-items:center;gap:8px;padding:16px 18px;border-bottom:1px solid var(--line)}
   .dwh b{font-size:15px}
   .dwh .x{margin-left:auto;cursor:pointer;color:var(--mut);font-size:16px}
   .dwh .x:hover{color:var(--fg)}
-  .dwbody{padding:14px 18px 22px;overflow:auto;flex:1}
+  .dwbody{padding:14px 18px 22px;overflow:auto;flex:1;min-height:0}
   .dwsec{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;
          margin:18px 0 6px;border-top:1px solid var(--line);padding-top:12px}
   .dwsec.first{margin-top:0;border-top:0;padding-top:0}
@@ -581,7 +620,7 @@
   .card h2 .scanbtn{font-size:10.5px;padding:2px 9px;border-radius:20px;border:1px solid var(--line);
         background:#0d1117;color:var(--mut);cursor:pointer;user-select:none;white-space:nowrap;margin-left:6px}
   .card h2 .scanbtn:hover{color:var(--accent);border-color:var(--accent);background:#0d2137}
-  .drawer.wide{width:min(760px,96vw)}
+  .drawer.wide{width:min(980px,96vw)}
   .scan-hero{background:linear-gradient(135deg,#0d2137,#161b22);border:1px solid var(--line);
         border-radius:12px;padding:14px 16px;margin-bottom:14px}
   .scan-hero .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -1165,21 +1204,14 @@
 </div>
 
 <!-- drawer gestione utenti (solo admin) -->
-<div class="drawer-ovl" id="usrOvl"></div>
-<aside class="drawer" id="usrDrawer" aria-hidden="true">
-  <div class="dwh">👥 <b>Gestione utenti</b><span class="x" id="usrX">✕</span></div>
-  <div class="dwbody">
-    <div id="usrList"></div>
-    <div class="dwsec">Crea nuovo utente</div>
-    <div class="newuser">
-      <input id="nuName" placeholder="username (3-32: lettere, cifre, . _ -)" autocomplete="off">
-      <input id="nuPass" type="password" placeholder="password (min 8 caratteri)" autocomplete="new-password">
-      <select id="nuRole"><option value="user">utente</option><option value="admin">amministratore</option></select>
-      <button id="nuCreate">Crea utente</button>
-    </div>
+<div class="ovl" id="usrOvl">
+  <div class="modal usrmodal" role="dialog" aria-modal="true">
+    <div class="mhead"><b>👥 Utenti e accessi</b><span class="usrsub" id="usrSub"></span><span class="x" id="usrX">✕</span></div>
+    <div class="utabs" id="usrTabs"></div>
+    <div id="usrBody"></div>
     <div class="dwmsg" id="usrMsg"></div>
   </div>
-</aside>
+</div>
 
 <!-- drawer BACKUP/SNAPSHOT — step 1: scelta modalità + server (solo admin) -->
 <div class="drawer-ovl" id="bkOvl"></div>
@@ -2163,7 +2195,7 @@ const uiConfirm=(msg,o={})=>uiDialog(Object.assign({msg},o)).then(v=>v===true);
 const uiAlert=(msg,o={})=>uiDialog(Object.assign({msg,cancel:null},o));
 const uiPrompt=(msg,def,o={})=>uiDialog(Object.assign({msg,input:def==null?"":String(def)},o));
 async function doAction(host, action, label){
-  if(!(ME&&ME.role==="admin")){ uiAlert("Serve un utente admin per le azioni di controllo."); return; }
+  if(!canOp()){ uiAlert("Serve un utente amministratore o operatore per le azioni di controllo."); return; }
   if(!await uiConfirm(`${label}\nsu ${host}`,{title:"Confermi l'azione?",ok:"Procedi"})) return;
   fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({host,action})})
     .then(r=>r.json()).then(j=>{
@@ -2517,7 +2549,7 @@ function renderDockerDash(){
       <td><div class="cbar"><span class="mini"><i style="width:${memW}%;background:${pbarcol(mem)}"></i></span><span class="pv">${mem==null?"—":mem.toFixed(0)+"%"}</span></div></td></tr>`;
     if(sel){
       const running = c.state==="running";
-      const ctl = (ME&&ME.role==="admin") ? `<div class="cxctl">
+      const ctl = canOp() ? `<div class="cxctl">
         ${running?`<button class="actbtn" onclick="doAction('${escapeHtml(dockHost)}','docker restart ${escapeHtml(c.name)}','Riavvia container ${escapeHtml(c.name)}')">↻ Riavvia</button>
         <button class="actbtn bad" onclick="doAction('${escapeHtml(dockHost)}','docker stop ${escapeHtml(c.name)}','Ferma container ${escapeHtml(c.name)}')">■ Ferma</button>`
         :`<button class="actbtn good" onclick="doAction('${escapeHtml(dockHost)}','docker start ${escapeHtml(c.name)}','Avvia container ${escapeHtml(c.name)}')">▶ Avvia</button>`}
@@ -2920,13 +2952,6 @@ document.addEventListener("click", e=>{
   else if(t.dataset.hprov){ const hp=t.dataset.hprov; uiPrompt("Provider per "+hp+" (hetzner, ovh, aws, gcp, azure, scaleway, contabo, digitalocean, other — vuoto = nessuno):", t.dataset.hpcur||"",{title:"Provider "+hp,ok:"Salva"}).then(nv=>{
     if(nv!=null){ fetch("/api/hosts/provider",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({name:hp,provider:nv.trim().toLowerCase()})}).then(r=>r.json()).then(j=>{ if(j&&j.error) uiAlert(j.error); loadCfg(); refresh(); }).catch(()=>{}); } }); }
-  else if(t.dataset.uappr){ userAction(t.dataset.uappr, "approve"); }
-  else if(t.dataset.urej){ const u=t.dataset.urej; uiConfirm("Rifiutare la richiesta di "+u+"?",{ok:"Rifiuta"}).then(ok=>ok&&userAction(u, "reject")); }
-  else if(t.dataset.udel){ const u=t.dataset.udel; uiConfirm("Eliminare l'utente "+u+"?",{ok:"Elimina",danger:true}).then(ok=>ok&&userAction(u, "delete")); }
-  else if(t.dataset.urole){ userAction(t.dataset.urole, "role", {role:t.dataset.role}); }
-  else if(t.dataset.upw){ pwFor = pwFor===t.dataset.upw ? null : t.dataset.upw; usrMsg(""); loadUsersDrawer(); }
-  else if(t.dataset.upwsave){ submitPw(t.dataset.upwsave); }
-  else if(t.dataset.upwcancel){ pwFor=null; loadUsersDrawer(); }
   else if(t.dataset.flowhost){ const k=t.dataset.flowhost;   // multiselezione: toggle, resta ≥1
     if(flowHosts.includes(k)){ if(flowHosts.length>1) flowHosts=flowHosts.filter(x=>x!==k); }
     else flowHosts=[...flowHosts,k];
@@ -3116,22 +3141,236 @@ async function toggleVuln(e){
   wrap.classList.remove("busy");
 }
 
-// ------------------------------------------------------------ gestione utenti (drawer, solo admin)
-let pwFor = null;   // username in modalità reset-password (editor inline)
+// ------------------------------------------------------------ utenti e accessi (modale centrale)
+let usrTab="users", USRS=null, USESS=null, UAUD=null, uaudQ="", usrForm=null;
+const ROLE_L={admin:"amministratore",operator:"operatore",viewer:"sola lettura"};
+const ACT_L={login_ok:"accesso",login_fail:"accesso fallito",mfa_fail:"codice MFA errato",account_locked:"account bloccato",
+  login_blocked_ip:"IP bloccato",mfa_enrolled:"MFA configurato",recovery_used:"codice di recupero usato",
+  recovery_regenerated:"codici di recupero rigenerati",mfa_confirmed:"conferma MFA",mfa_confirm_fail:"conferma MFA fallita",
+  password_changed:"password cambiata",password_change_fail:"cambio password fallito",profile_updated:"profilo aggiornato",
+  logout:"uscita",session_revoked:"sessione chiusa",bootstrap_admin:"primo amministratore",user_created:"utente creato",
+  user_update:"utente modificato",user_approve:"utente approvato",user_reject:"richiesta rifiutata",user_disable:"utente disattivato",
+  user_enable:"utente riattivato",user_unlock:"utente sbloccato",user_delete:"utente eliminato",user_reset_password:"reset password",
+  user_reset_mfa:"reset MFA",cli_reset_mfa:"reset MFA da console",cli_reset_password:"reset password da console",cli_unlock:"sblocco da console"};
+function canOp(){ return !!ME && (ME.role==="admin"||ME.role==="operator"); }
 function usrMsg(text, ok){ const m=document.getElementById("usrMsg");
   m.className="dwmsg"+(text?(ok?" ok":" err"):""); m.textContent=text||""; }
-
+function fmtT(ts){ return ts?new Date(ts*1000).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"}):"—"; }
+function uaShort(ua){ ua=ua||"";
+  const b=/Edg\//.test(ua)?"Edge":/Chrome\//.test(ua)?"Chrome":/Firefox\//.test(ua)?"Firefox":/Safari\//.test(ua)?"Safari":/curl/.test(ua)?"curl":"browser";
+  const o=/iPhone|iPad/.test(ua)?"iOS":/Mac OS X/.test(ua)?"macOS":/Android/.test(ua)?"Android":/Windows/.test(ua)?"Windows":/Linux/.test(ua)?"Linux":"";
+  return b+(o?" · "+o:""); }
+async function uapi(path, body){
+  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+  let j={}; try{ j=await r.json(); }catch(e){}
+  if(r.status===401 && path!=="/api/auth/elevate" && path!=="/api/me/recovery") gotoLogin();
+  return {ok:r.ok,status:r.status,j};
+}
+// azioni sensibili: se il server chiede la conferma MFA la chiede in un modale e riprova
+async function uapiElev(path, body){
+  let res=await uapi(path, body);
+  if(res.status===403 && res.j.elevate){
+    const code=await uiPrompt("Le modifiche agli utenti richiedono il codice a 6 cifre della tua app MFA. La conferma vale 10 minuti.","",{title:"🔐 Conferma MFA",ok:"Conferma"});
+    if(code==null) return {ok:false,j:{error:"annullato"}};
+    const e=await uapi("/api/auth/elevate",{code:code.replace(/\D/g,"")});
+    if(!e.ok) return e;
+    res=await uapi(path, body);
+  }
+  return res;
+}
 function openUsers(){
-  if(!ME || ME.role!=="admin") return;
+  if(!ME) return;
+  usrTab=ME.role==="admin"?"users":"me"; usrForm=null;
   document.getElementById("usrOvl").classList.add("on");
-  document.getElementById("usrDrawer").classList.add("on");
-  usrMsg(""); loadUsersDrawer();
+  usrMsg(""); usrLoad();
 }
-function closeUsers(){
-  document.getElementById("usrOvl").classList.remove("on");
-  document.getElementById("usrDrawer").classList.remove("on");
-  pwFor=null;
+function closeUsers(){ document.getElementById("usrOvl").classList.remove("on"); usrForm=null; }
+async function usrLoad(){
+  try{
+    const isA=ME.role==="admin";
+    const [s,u,a,me]=await Promise.all([
+      fetch("/api/auth/sessions").then(r=>r.json()),
+      isA?fetch("/api/users").then(r=>r.json()):null,
+      isA&&usrTab==="audit"?fetch("/api/auth/audit?limit=800").then(r=>r.json()):null,
+      fetch("/api/me").then(r=>r.status===401?gotoLogin():r.json())]);
+    USESS=s.sessions||[]; if(u) USRS=u.users||[]; if(a) UAUD=a.events||[]; if(me) Object.assign(ME,me);
+    usrRender();
+  }catch(e){ usrMsg("errore di rete"); }
 }
+function usrRender(){
+  const isA=ME.role==="admin";
+  const tabs=(isA?[["users","Utenti"],["sessions","Sessioni attive"],["audit","Registro accessi"]]:[]).concat([["me","Il mio account"]]);
+  document.getElementById("usrTabs").innerHTML=tabs.map(([k,l])=>`<span class="utab${usrTab===k?" on":""}" data-utab="${k}">${l}${k==="sessions"&&USESS?`<i>${USESS.length}</i>`:""}${k==="users"&&USRS?`<i>${USRS.length}</i>`:""}</span>`).join("");
+  document.getElementById("usrSub").textContent=`MFA obbligatorio · sessione max ${ME.session_hours||12} h · scade dopo ${ME.idle_min||120} min di inattività`;
+  document.getElementById("usrBody").innerHTML=usrTab==="users"?usrUsersHtml():usrTab==="sessions"?usrSessHtml(USESS,true)
+    :usrTab==="audit"?usrAuditHtml():usrMeHtml();
+}
+function usrFormHtml(){
+  if(!usrForm) return "";
+  const f=usrForm, isNew=f.mode==="new", u=f.user||{};
+  return `<div class="uform"><div><label>Utente</label>${isNew?`<input id="ufName" placeholder="3-32: lettere, cifre, . _ -" autocomplete="off">`:`<input value="${escapeHtml(u.name)}" disabled>`}</div>
+    <div><label>Nome e cognome</label><input id="ufFn" value="${escapeHtml(u.full_name||"")}"></div>
+    <div><label>Email</label><input id="ufEm" value="${escapeHtml(u.email||"")}"></div>
+    <div><label>Ruolo</label>${isNew?`<select id="ufRole">${["viewer","operator","admin"].map(r=>`<option value="${r}">${ROLE_L[r]}</option>`).join("")}</select>`:`<input value="${ROLE_L[u.role]||u.role}" disabled>`}</div>
+    <div class="fb"><button class="aibtn" data-ufsave="1">${isNew?"crea":"salva"}</button><button class="aibtn" data-ufcancel="1">annulla</button></div></div>`;
+}
+function usrUsersHtml(){
+  const L=USRS||[];
+  const kp=[["utenti",L.length],["attivi",L.filter(u=>u.status==="active").length],["MFA attivo",L.filter(u=>u.mfa).length+"/"+L.length],
+            ["bloccati",L.filter(u=>u.locked_until).length],["in attesa",L.filter(u=>u.status==="pending").length]];
+  let h=`<div class="ukpi">${kp.map(([k,v])=>`<div><b>${v}</b><span>${k}</span></div>`).join("")}<button class="aibtn" data-unew="1">+ nuovo utente</button></div>`+usrFormHtml();
+  h+=`<table class="utbl"><thead><tr><th>Utente</th><th>Ruolo</th><th>Stato</th><th>MFA</th><th>Ultimo accesso</th><th>Sessioni</th><th></th></tr></thead><tbody>`;
+  for(const u of L){
+    const e=escapeHtml(u.name), me=u.name===ME.name;
+    const st=u.status==="pending"?'<span class="ubadge warn">in attesa</span>':u.status==="disabled"?'<span class="ubadge bad">disattivato</span>'
+      :u.locked_until?`<span class="ubadge bad" title="bloccato fino a ${fmtT(u.locked_until)}">bloccato</span>`:'<span class="ubadge ok">attivo</span>';
+    const mfa=u.mfa?`<span class="ubadge ok" title="configurato il ${fmtT(u.mfa_since)}">TOTP</span> <span class="umut">${u.recovery_left}/10 recupero</span>`:'<span class="ubadge warn">al prossimo accesso</span>';
+    const role=me?`<b>${ROLE_L[u.role]||u.role}</b>`:`<select data-urole="${e}">${["admin","operator","viewer"].map(r=>`<option value="${r}"${u.role===r?" selected":""}>${ROLE_L[r]}</option>`).join("")}</select>`;
+    let acts="";
+    if(u.status==="pending") acts=`<button data-uact="approve" data-u="${e}">approva</button><button class="dl" data-uact="reject" data-u="${e}">rifiuta</button>`;
+    else{
+      acts=`<button data-uedit="${e}">modifica</button><button data-uact="reset-password" data-u="${e}">reset password</button><button data-uact="reset-mfa" data-u="${e}">reset MFA</button>`;
+      if(u.locked_until||u.failed) acts+=`<button data-uact="unlock" data-u="${e}">sblocca</button>`;
+      if(!me) acts+=(u.status==="disabled"?`<button data-uact="enable" data-u="${e}">riattiva</button>`:`<button class="dl" data-uact="disable" data-u="${e}">disattiva</button>`)
+                   +`<button class="dl" data-uact="delete" data-u="${e}">elimina</button>`;
+    }
+    h+=`<tr class="${u.locked_until||u.status==="disabled"?"bad":""}"><td><b>${e}</b>${me?' <span class="umut">(tu)</span>':""}
+      <div class="umut">${escapeHtml(u.full_name||"")}${u.email?" · "+escapeHtml(u.email):""}</div>
+      ${u.must_change?'<div class="umut warn">deve cambiare la password</div>':""}${u.failed?`<div class="umut warn">${u.failed} tentativi falliti</div>`:""}
+      <div class="umut">creato ${fmtT(u.created)}${u.created_by?" da "+escapeHtml(u.created_by):""}</div></td>
+      <td>${role}</td><td>${st}</td><td>${mfa}</td><td>${fmtT(u.last_login)}<div class="umut">${escapeHtml(u.last_ip||"")}</div></td>
+      <td>${u.sessions||0}</td><td><div class="uacts">${acts}</div></td></tr>`;
+  }
+  return h+`</tbody></table><div class="umut" style="margin-top:10px;line-height:1.6">Ruoli: <b>amministratore</b> tutto ·
+    <b>operatore</b> azioni sulla flotta, notturna, backup, scansioni e analisi, ma non configurazione né utenti · <b>sola lettura</b> solo consultazione.
+    Le modifiche agli utenti chiedono il codice MFA (vale 10 minuti). Blocco dopo 5 tentativi falliti per 15 minuti.</div>`;
+}
+function usrSessHtml(L, all){
+  if(!L||!L.length) return '<div class="empty">nessuna sessione attiva</div>';
+  return `<table class="utbl"><thead><tr>${all?"<th>Utente</th>":""}<th>Dispositivo</th><th>IP</th><th>Accesso</th><th>Ultima attività</th><th>Scade</th><th></th></tr></thead><tbody>`
+    +L.map(x=>`<tr>${all?`<td><b>${escapeHtml(x.user)}</b></td>`:""}<td title="${escapeHtml(x.ua||"")}">${escapeHtml(uaShort(x.ua))}${x.current?' <span class="ubadge ok">questa sessione</span>':""}</td>
+      <td>${escapeHtml(x.ip||"")}</td><td>${fmtT(x.created)}</td><td>${fmtT(x.last_seen)}</td><td>${fmtT(x.expires)}</td>
+      <td><div class="uacts"><button class="dl" data-urevoke="${escapeHtml(x.id)}" data-cur="${x.current?1:""}">${x.current?"esci":"chiudi"}</button></div></td></tr>`).join("")
+    +`</tbody></table>`;
+}
+function usrAuditRows(){
+  const q=uaudQ.toLowerCase();
+  const L=(UAUD||[]).filter(e=>!q||[e.actor,e.action,ACT_L[e.action],e.target,e.ip,e.detail].join(" ").toLowerCase().includes(q));
+  return [L.length, L.map(e=>`<tr class="${e.ok?"":"bad"}"><td>${fmtT(e.ts)}</td><td><b>${escapeHtml(e.actor||"")}</b></td>
+    <td>${e.ok?"":"⚠ "}${escapeHtml(ACT_L[e.action]||e.action)}</td><td>${escapeHtml(e.target||"")}</td><td>${escapeHtml(e.ip||"")}</td>
+    <td class="umut">${escapeHtml(e.detail||"")}</td></tr>`).join("")];
+}
+function usrAuditHtml(){
+  const [n, rows]=usrAuditRows();
+  return `<div class="ukpi"><input id="uaudQ" placeholder="filtra per utente, IP, azione…" value="${escapeHtml(uaudQ)}">
+    <span class="umut" id="uaudN">${n} eventi · conservati 365 giorni</span></div>
+    <table class="utbl"><thead><tr><th>Quando</th><th>Chi</th><th>Evento</th><th>Su</th><th>IP</th><th>Dettaglio</th></tr></thead><tbody id="uaudBody">${rows}</tbody></table>`;
+}
+function usrMeHtml(){
+  return `<div class="ugrid">
+    <div class="ucard"><h4>Profilo</h4><div class="umut">utente <b>${escapeHtml(ME.name)}</b> · ${ROLE_L[ME.role]||ME.role}</div>
+      <label>Nome e cognome</label><input id="meFn" value="${escapeHtml(ME.full_name||"")}">
+      <label>Email</label><input id="meEm" value="${escapeHtml(ME.email||"")}">
+      <button class="aibtn" data-ume="profile">salva profilo</button>
+      <div class="umut">ultimo accesso ${fmtT(ME.last_login)} da ${escapeHtml(ME.last_ip||"—")}</div></div>
+    <div class="ucard"><h4>Password</h4>
+      <label>Attuale</label><input type="password" id="mePw0" autocomplete="current-password">
+      <label>Nuova (almeno 12 caratteri)</label><input type="password" id="mePw1" autocomplete="new-password">
+      <label>Ripeti</label><input type="password" id="mePw2" autocomplete="new-password">
+      <button class="aibtn" data-ume="password">cambia password</button>
+      <div class="umut">ultima modifica ${fmtT(ME.pw_changed)} · cambiandola chiudi le altre sessioni</div></div>
+    <div class="ucard"><h4>Autenticazione a due fattori</h4>
+      <div><span class="ubadge ok">TOTP attivo</span> <span class="umut">dal ${fmtT(ME.mfa_since)}</span></div>
+      <div class="umut" style="margin-top:6px">${ME.recovery_left}/10 codici di recupero rimasti</div>
+      <button class="aibtn" data-ume="recovery">rigenera i codici di recupero</button>
+      <div class="umut">Telefono nuovo o perso? Un amministratore fa il reset MFA e al prossimo accesso lo riconfiguri dal QR.</div></div>
+  </div><h4 style="margin:16px 0 6px;font-size:14px">Le mie sessioni</h4>${usrSessHtml((USESS||[]).filter(x=>x.user===ME.name),false)}`;
+}
+async function usrAct(act, un){
+  const self=un===ME.name;
+  const C={approve:[`Approvare l'accesso di ${un}?`,false],reject:[`Rifiutare la richiesta di ${un}?`,true],
+    "reset-password":[`Generare una password temporanea per ${un}?\n\nLe sue sessioni vengono chiuse e al prossimo accesso dovrà sceglierne una nuova.`,false],
+    "reset-mfa":[`Azzerare l'MFA di ${un}?\n\nLe sue sessioni vengono chiuse e al prossimo accesso dovrà riconfigurarlo dal QR.`+(self?"\n\nÈ il tuo account: verrai disconnesso subito.":""),true],
+    unlock:[`Sbloccare ${un} e azzerare i tentativi falliti?`,false],enable:[`Riattivare ${un}?`,false],
+    disable:[`Disattivare ${un}?\n\nNon potrà più accedere e le sue sessioni vengono chiuse subito.`,true],
+    delete:[`Eliminare definitivamente ${un}?\n\nL'operazione non si può annullare; il registro accessi resta.`,true]}[act];
+  if(!C || !await uiConfirm(C[0],{title:"👤 "+un,ok:"Conferma",danger:C[1]})) return;
+  const r=await uapiElev("/api/users/"+act,{username:un});
+  if(!r.ok){ usrMsg(r.j.error||"errore"); return; }
+  if(r.j.temp_password) await usrShowTemp(un, r.j.temp_password);
+  if(self && (act==="reset-mfa"||act==="reset-password")){ gotoLogin(); return; }
+  usrMsg("fatto: "+un, true); usrLoad();
+}
+function usrShowTemp(un, pw){
+  return uiDialog({title:"🔑 Password temporanea · "+un,cancel:null,ok:"Fatto",
+    html:`Comunicala a <b>${escapeHtml(un)}</b> su un canale sicuro: viene mostrata <b>solo ora</b>.\nAl primo accesso configurerà l'MFA e dovrà sceglierne una nuova.<div class="utemp">${escapeHtml(pw)}</div>`});
+}
+async function usrFormSave(){
+  const isNew=usrForm.mode==="new", v=id=>(document.getElementById(id)||{}).value||"";
+  const body=isNew?{username:v("ufName").trim(),role:v("ufRole"),full_name:v("ufFn"),email:v("ufEm")}
+                  :{username:usrForm.user.name,full_name:v("ufFn"),email:v("ufEm")};
+  if(isNew && !body.username){ usrMsg("inserisci il nome utente"); return; }
+  const r=await uapiElev("/api/users/"+(isNew?"create":"update"),body);
+  if(!r.ok){ usrMsg(r.j.error||"errore"); return; }
+  usrForm=null;
+  if(r.j.temp_password) await usrShowTemp(body.username, r.j.temp_password);
+  usrMsg(isNew?"creato: "+body.username:"salvato", true); usrLoad();
+}
+async function usrRole(un, role, sel){
+  const prev=(USRS.find(u=>u.name===un)||{}).role;
+  if(!await uiConfirm(`Cambiare il ruolo di ${un} da ${ROLE_L[prev]} a ${ROLE_L[role]}?`,{title:"👤 "+un,ok:"Cambia ruolo",danger:role==="admin"})){ sel.value=prev; return; }
+  const r=await uapiElev("/api/users/update",{username:un,role});
+  if(!r.ok){ sel.value=prev; usrMsg(r.j.error||"errore"); return; }
+  usrMsg("ruolo aggiornato: "+un, true); usrLoad();
+}
+async function usrMe(what){
+  const v=id=>(document.getElementById(id)||{}).value||"";
+  if(what==="profile"){
+    const r=await uapi("/api/me/profile",{full_name:v("meFn"),email:v("meEm")});
+    usrMsg(r.ok?"profilo salvato":(r.j.error||"errore"), r.ok); if(r.ok) usrLoad(); return;
+  }
+  if(what==="password"){
+    if(v("mePw1").length<12){ usrMsg("la nuova password deve avere almeno 12 caratteri"); return; }
+    if(v("mePw1")!==v("mePw2")){ usrMsg("le due password non coincidono"); return; }
+    const r=await uapi("/api/me/password",{old:v("mePw0"),new:v("mePw1")});
+    usrMsg(r.ok?`password cambiata · ${r.j.revoked||0} altre sessioni chiuse`:(r.j.error||"errore"), r.ok); if(r.ok) usrLoad(); return;
+  }
+  if(what==="recovery"){
+    const code=await uiPrompt("I codici attuali smetteranno di funzionare. Inserisci il codice a 6 cifre della tua app MFA.","",{title:"🔐 Nuovi codici di recupero",ok:"Rigenera"});
+    if(code==null) return;
+    const r=await uapi("/api/me/recovery",{code:code.replace(/\D/g,"")});
+    if(!r.ok){ usrMsg(r.j.error||"errore"); return; }
+    await uiDialog({title:"🔐 Codici di recupero",cancel:null,ok:"Li ho salvati",
+      html:`Ognuno vale <b>una sola volta</b>. Salvali ora (es. in 1Password): non verranno più mostrati.<div class="ucodes">${r.j.codes.map(c=>`<span>${escapeHtml(c)}</span>`).join("")}</div>`});
+    usrLoad();
+  }
+}
+async function usrRevoke(id, cur){
+  if(!await uiConfirm(cur?"Chiudere questa sessione? Dovrai rifare l'accesso.":"Chiudere questa sessione? Il dispositivo dovrà rifare l'accesso con MFA.",{title:"Sessione",ok:"Chiudi",danger:true})) return;
+  const r=await uapi("/api/auth/revoke",{id});
+  if(cur){ gotoLogin(); return; }
+  usrMsg(r.ok?"sessione chiusa":(r.j.error||"errore"), r.ok); usrLoad();
+}
+document.getElementById("usrOvl").addEventListener("click", e=>{
+  if(e.target.id==="usrOvl"){ closeUsers(); return; }
+  const t=e.target.closest("[data-utab],[data-uact],[data-uedit],[data-unew],[data-urevoke],[data-ume],[data-ufsave],[data-ufcancel]");
+  if(!t) return;
+  const d=t.dataset;
+  if(d.utab){ usrTab=d.utab; usrForm=null; usrMsg(""); usrLoad(); }
+  else if(d.uact) usrAct(d.uact, d.u);
+  else if(d.unew){ usrForm={mode:"new"}; usrRender(); setTimeout(()=>{ const i=document.getElementById("ufName"); i&&i.focus(); },0); }
+  else if(d.uedit){ usrForm={mode:"edit",user:USRS.find(u=>u.name===d.uedit)}; usrRender(); }
+  else if(d.ufsave) usrFormSave();
+  else if(d.ufcancel){ usrForm=null; usrRender(); }
+  else if(d.urevoke) usrRevoke(d.urevoke, !!d.cur);
+  else if(d.ume) usrMe(d.ume);
+});
+document.getElementById("usrOvl").addEventListener("change", e=>{ if(e.target.dataset.urole) usrRole(e.target.dataset.urole, e.target.value, e.target); });
+document.getElementById("usrOvl").addEventListener("input", e=>{
+  if(e.target.id!=="uaudQ") return;
+  uaudQ=e.target.value; const [n, rows]=usrAuditRows();
+  document.getElementById("uaudBody").innerHTML=rows; document.getElementById("uaudN").textContent=n+" eventi · conservati 365 giorni";
+});
 
 // drawer Guida (contenuto statico: SAI, controlli, legenda)
 function openGuide(){
@@ -3169,7 +3408,7 @@ function bkTargets(){ return HOSTS.filter(h=>bkSel.has(h)); }
 function bkMsg(t,ok){ const m=document.getElementById("bkMsg"); m.className="dwmsg"+(t?(ok?" ok":" err"):""); m.textContent=t||""; }
 
 function openBackup(){
-  if(!ME||ME.role!=="admin") return;
+  if(!canOp()) return;
   bkMode="backup"; bkSel=new Set(HOSTS); bkBusy=false;   // default: tutti i server
   bkMsg(""); renderBkModes(); renderBkHosts();
   document.getElementById("bkHist").innerHTML='<div class="empty">lettura snapshot dai server…</div>';
@@ -3343,79 +3582,6 @@ async function cancelBackups(){
   info.textContent="";
 }
 
-async function loadUsersDrawer(){
-  try{
-    const r=await fetch("/api/users");
-    if(!r.ok){ usrMsg("impossibile caricare gli utenti"); return; }
-    const j=await r.json();
-    renderUsersDrawer(j.users||[]);
-  }catch(e){ usrMsg("errore di rete"); }
-}
-
-function renderUsersDrawer(users){
-  const pend=users.filter(u=>u.status==="pending");
-  const act =users.filter(u=>u.status!=="pending");
-  const prow=u=>{ const e=escapeHtml(u.name);
-    return `<div class="usr"><span class="un">${e}</span><span class="badge pending">in attesa</span>
-      <div class="acts"><button class="ap" data-uappr="${e}">approva</button>
-      <button class="rj" data-urej="${e}">rifiuta</button></div></div>`; };
-  const arow=u=>{ const e=escapeHtml(u.name), isAdmin=u.role==="admin", me=ME&&u.name===ME.name;
-    const role=isAdmin
-      ? `<button class="pr" data-urole="${e}" data-role="user">rendi utente</button>`
-      : `<button class="pr" data-urole="${e}" data-role="admin">rendi admin</button>`;
-    const pw=`<button class="pw" data-upw="${e}">password</button>`;
-    const del=me ? `<span class="me">(tu)</span>` : `<button class="dl" data-udel="${e}">elimina</button>`;
-    let ed="";
-    if(pwFor===u.name){
-      ed=`<div class="pwedit"><input id="pwInput" type="password" placeholder="nuova password (min 8)" autocomplete="new-password">
-        <button data-upwsave="${e}">salva</button><button data-upwcancel="1">annulla</button></div>`;
-    }
-    return `<div class="usr"><span class="un">${e}</span>
-      <span class="badge ${isAdmin?'admin':''}">${isAdmin?'admin':'attivo'}</span>
-      <div class="acts">${role}${pw}${del}</div></div>${ed}`; };
-  let html="";
-  if(pend.length) html+=`<div class="dwsec first">In attesa di approvazione</div>`+pend.map(prow).join("");
-  html+=`<div class="dwsec${pend.length?'':' first'}">Utenti attivi</div>`
-      +(act.map(arow).join("")||`<div class="empty">nessun utente attivo</div>`);
-  document.getElementById("usrList").innerHTML=html;
-  if(pwFor){ const i=document.getElementById("pwInput");
-    if(i){ i.focus(); i.addEventListener("keydown",ev=>{ if(ev.key==="Enter") submitPw(pwFor); }); } }
-}
-
-function submitPw(username){
-  const v=(document.getElementById("pwInput")||{}).value||"";
-  if(v.length<8){ usrMsg("la password deve avere almeno 8 caratteri"); return; }
-  userAction(username, "password", {password:v});
-}
-
-async function createUser(){
-  const name=document.getElementById("nuName").value.trim();
-  const password=document.getElementById("nuPass").value;
-  const role=document.getElementById("nuRole").value;
-  if(!name || !password){ usrMsg("inserisci username e password"); return; }
-  try{
-    const r=await fetch("/api/users/create",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({username:name,password,role})});
-    const j=await r.json();
-    if(!r.ok){ usrMsg(j.error||"errore"); return; }
-    usrMsg("creato: "+name, true);
-    document.getElementById("nuName").value=""; document.getElementById("nuPass").value="";
-    loadUsersDrawer();
-  }catch(e){ usrMsg("errore di rete"); }
-}
-
-async function userAction(username, action, extra){
-  try{
-    const r=await fetch("/api/users/"+action,{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(Object.assign({username}, extra||{}))});
-    const j=await r.json();
-    if(!r.ok){ usrMsg(j.error||"errore"); return; }
-    const verb={approve:"approvato",reject:"rifiutato",delete:"eliminato",
-                role:"ruolo aggiornato",password:"password aggiornata"}[action]||"aggiornato";
-    usrMsg(verb+": "+username, true);
-    pwFor=null; loadUsersDrawer();
-  }catch(e){ usrMsg("errore di rete"); }
-}
 async function loadSetup(){
   try{
     const s=await (await fetch("/api/setup")).json();
@@ -3482,7 +3648,6 @@ document.getElementById("cfgEnroll").onclick=enrollHost;
 document.getElementById("logout").onclick=doLogout;
 document.getElementById("usersBtn").onclick=openUsers;
 document.getElementById("usrX").onclick=closeUsers;
-document.getElementById("usrOvl").onclick=closeUsers;
 document.getElementById("guideBtn").onclick=openGuide;
 document.getElementById("guideX").onclick=closeGuide;
 document.getElementById("guideOvl").onclick=closeGuide;
@@ -3492,7 +3657,6 @@ document.getElementById("bkOvl").onclick=closeBackup;
 document.getElementById("bkNext").onclick=openBackupConfirm;
 document.getElementById("bk2X").onclick=closeBackupConfirm;
 document.getElementById("bk2Ovl").onclick=closeBackupConfirm;
-document.getElementById("nuCreate").onclick=createUser;
 document.getElementById("scanX").onclick=closeScan;
 document.getElementById("scanOvl").onclick=closeScan;
 document.getElementById("secX").onclick=closeSecDrawer;
@@ -3860,9 +4024,10 @@ async function loadMe(){
     if(r.status===401){ return gotoLogin(); }
     ME=await r.json();
     document.getElementById("who").innerHTML =
-      `<b>${escapeHtml(ME.name||"")}</b>${ME.role==="admin"?' <span class="rl">admin</span>':''}`;
-    document.getElementById("usersBtn").style.display = ME.role==="admin" ? "" : "none";
-    document.getElementById("bkBtn").style.display = ME.role==="admin" ? "" : "none";
+      `<b>${escapeHtml(ME.name||"")}</b> <span class="rl">${({admin:"admin",operator:"operatore",viewer:"sola lettura"})[ME.role]||""}</span>`;
+    const ub=document.getElementById("usersBtn");
+    ub.style.display=""; ub.textContent = ME.role==="admin" ? "👥 Utenti" : "👤 Account";
+    document.getElementById("bkBtn").style.display = canOp() ? "" : "none";
     if(ME.version){
       const vb=document.getElementById("ver");
       vb.textContent = ME.version + (ME.build ? " · "+ME.build : "");
@@ -3933,6 +4098,17 @@ async function remPost(path, body){
     const j=await r.json(); if(!r.ok){ uiAlert(j.error||"errore"); return null; } return j; }
   catch(e){ uiAlert("errore di rete"); return null; }
 }
+function aiRawDiff(v,raw){ return v!=null&&raw!=null&&Math.abs(v-raw)>=0.005; }
+function aiAvailCell(v,raw){ return aiNum(v,2,"%")+(aiRawDiff(v,raw)?`<div class="aimut" style="font-size:10.5px" title="valore grezzo, con i fermi annotati">grezzo ${aiNum(raw,2,"%")}</div>`:""); }
+function aiDiagHtml(hs){
+  const L=hs.flatMap(x=>(x.diagnosi||[]).map(d=>({...d,host:x.host})));
+  if(!L.length) return "";
+  const G={alta:"alta",media:"media",bassa:"bassa"};
+  return `<div class="aih" style="margin-top:12px">Diagnosi notturne (ultimi 14 gg)</div><table class="aitbl big"><tr><th>Server</th><th>Quando</th><th>Ambito</th><th>Causa</th><th>Gravità</th><th></th></tr>`+
+    L.map(d=>`<tr class="clk" data-aitab="notturna"><td><b>${escapeHtml(d.host)}</b></td><td>${aiTs(d.ts)}</td><td><code>${escapeHtml(d.ambito||"")}</code></td>
+      <td style="white-space:normal">${escapeHtml(d.causa||"—")}</td><td><span class="prio ${G[d.gravita]||"bassa"}">${escapeHtml(d.gravita||"—")}</span></td>
+      <td>${d.da_investigare?'<span class="prio media">da investigare</span>':d.suggerito?'<span class="prio bassa">▶ '+escapeHtml(d.suggerito)+"</span>":'<span class="aimut">chiusa</span>'}</td></tr>`).join("")+`</table>`;
+}
 function remVal(v){
   if(v==null) return "—";
   if(typeof v==="object") return Object.entries(v).map(([k,x])=>k+" "+x).join(" · ");
@@ -3948,7 +4124,7 @@ function remGate(p, L){
 }
 function renderRem(){
   if(!REM) return '<div class="aiempty">caricamento…</div>';
-  const adm=ME&&ME.role==="admin", c=REM.cfg||{}, st=REM.state||{};
+  const adm=ME&&ME.role==="admin", op=canOp(), c=REM.cfg||{}, st=REM.state||{};
   const pb=Object.fromEntries((REM.catalog||[]).map(p=>[p.id,p]));
   let h=`<div class="rembar"><span class="stdot ${c.enabled?"st-ok":"st-nd"}"></span><b>${c.enabled?"Notturna attiva":"Notturna disattivata"}</b>
     <span class="aimut">ogni notte alle ${String(c.hour).padStart(2,"0")}:00 · max ${c.max_actions} azioni · un server alla volta, stop al primo errore${c.dry_run?" · <b>solo simulazione</b>":""}${c.auto_low?"":" · automatici SOSPESI (solo approvati)"}</span>
@@ -3965,12 +4141,12 @@ function renderRem(){
   if(REM_SUB==="operazioni"){
     const open=ops.filter(o=>["in_attesa","approvata","proposta"].includes(o.status));
     const nAppr=open.filter(o=>o.status==="approvata").length, nWait=open.length-nAppr;
-    h+=`<div class="aih" style="display:flex;align-items:center;gap:8px">Da decidere (${open.length})${adm&&open.length?`<span style="margin-left:auto;display:flex;gap:6px">
+    h+=`<div class="aih" style="display:flex;align-items:center;gap:8px">Da decidere (${open.length})${op&&open.length?`<span style="margin-left:auto;display:flex;gap:6px">
       ${nWait?`<button type="button" class="aibtn" data-rembulk="approve_all">approva tutti (${nWait})</button>`:""}
       ${nAppr?`<button type="button" class="aibtn" data-remrun="approved">esegui gli approvati ora (${nAppr})</button>`:""}</span>`:""}</div>`;
     h+=open.length?`<table class="aitbl big"><tr><th>Server</th><th>Playbook</th><th>Rischio</th><th>Perché</th><th>Stato</th><th></th></tr>`+open.map(o=>{
       const p=pb[o.playbook]||{}, r=REM_RISK[o.risk]||["bassa",o.risk], s=REM_ST[o.status]||["nd",o.status];
-      const btn=!adm?"":`${o.status!=="approvata"?`<button type="button" class="aibtn" data-remdec="approve" data-id="${o.id}">approva</button>`:""}
+      const btn=!op?"":`${o.status!=="approvata"?`<button type="button" class="aibtn" data-remdec="approve" data-id="${o.id}">approva</button>`:""}
           <button type="button" class="aibtn" data-remdec="run" data-id="${o.id}" data-pb="${escapeHtml(o.playbook)}" data-host="${escapeHtml(o.host)}">esegui ora</button>
           <button type="button" class="aibtn" data-remdec="reject" data-id="${o.id}">${o.risk==="high"?"archivia":"rifiuta"}</button>`;
       return `<tr><td><b>${escapeHtml(o.host)}</b></td><td title="${escapeHtml(p.descr||"")}">${escapeHtml(p.title||o.playbook)}${o.arg?" · <code>"+escapeHtml(o.arg)+"</code>":""}</td>
@@ -3990,7 +4166,7 @@ function renderRem(){
         return `<tr class="${out?"clk":""}" data-remop="${o.id}"><td>${aiTs(o.started||o.ts).slice(-5)}</td><td><b>${escapeHtml(o.host)}</b></td>
           <td>${escapeHtml(p.title||o.playbook)}${o.arg?" · <code>"+escapeHtml(o.arg)+"</code>":""}${o.source&&o.source!=="regole"?' <span class="prio bassa">'+escapeHtml(o.source)+"</span>":""}</td>
           <td><span class="prio ${r[0]}">${r[1]}</span></td><td><span class="stdot st-${s[0]}" style="display:inline-block"></span> ${s[1]}${o.decided_by?" · "+escapeHtml(o.decided_by):""}</td>
-          <td class="num">${remDur(o.duration_ms)}</td><td>${escapeHtml(remVal(R.before))}</td><td>${escapeHtml(remVal(R.after))}</td>
+          <td class="num">${remDur(o.duration_ms)}</td><td>${escapeHtml(remVal(R.before))}</td><td style="${o.playbook==="diagnose"?"white-space:normal;max-width:360px":""}">${o.playbook==="diagnose"&&R.after?`${escapeHtml(R.after.causa||"—")} <span class="prio ${R.after.gravita==="alta"?"alta":R.after.gravita==="media"?"media":"bassa"}">${escapeHtml(R.after.gravita||"")}</span>${R.after.da_investigare?' <span class="prio media">da investigare</span>':""}`:escapeHtml(remVal(R.after))}</td>
           <td style="white-space:normal">${escapeHtml(o.motivo||o.reason||"")}${out?' <span class="aimut">▸ output</span>':""}</td></tr>`+
           (REM_OPEN[o.id]&&out?`<tr><td colspan="9"><pre class="remout">${escapeHtml(out)}</pre></td></tr>`:"");}).join("")+`</table></div>`;}).join("")
       :'<div class="aiempty">Nessuna operazione notturna ancora registrata.</div>';
@@ -4016,7 +4192,7 @@ function renderRem(){
       :'<div class="aimut">nessuna azione scartata</div>');
   } else {
     const M=REM.maint||[];
-    h+=`<div class="aimut" style="margin-bottom:8px">Eventi noti: <b>manutenzione</b> = pianificata, esclusa da KPI e grafici (resta visibile come "pianificata"); <b>risolto</b> = problema già chiuso: i numeri restano, ma gli agenti non lo segnalano più. Un evento nuovo dello stesso tipo viene comunque segnalato.</div>`;
+    h+=`<div class="aimut" style="margin-bottom:8px">Eventi noti: <b>manutenzione</b> = pianificata; <b>risolto</b> = problema già chiuso. In entrambi i casi riavvii e fermi del periodo non abbassano disponibilità e punteggi (il valore grezzo resta visibile) e gli agenti non li segnalano. I riavvii approvati ed eseguiti dalla remediation vengono annotati da soli, limitati alla durata del riavvio: un fermo diverso nello stesso giorno resta conteggiato e viene diagnosticato di notte.</div>`;
     h+=M.length?`<table class="aitbl big"><tr><th>Server</th><th>Dal</th><th>Al</th><th>Tipo</th><th>Ambito</th><th>Nota</th><th>Da</th><th></th></tr>`+M.map(m=>`<tr><td><b>${escapeHtml(m.host==="*"?"tutti":m.host)}</b></td><td>${escapeHtml(m.day_from)}</td><td>${escapeHtml(m.day_to||m.day_from)}</td><td>${escapeHtml(m.kind)}</td><td>${escapeHtml(m.scope)}${m.unit?" · <code>"+escapeHtml(m.unit)+"</code>":""}</td><td style="white-space:normal">${escapeHtml(m.note||"")}</td><td class="aimut">${escapeHtml(m.created_by||"")}</td><td>${adm?`<button type="button" class="aibtn" data-remdel="${m.id}">elimina</button>`:""}</td></tr>`).join("")+`</table>`
       :'<div class="aimut">registro vuoto</div>';
     if(adm){ const today=new Date().toISOString().slice(0,10);
@@ -4102,7 +4278,7 @@ function renderAi(){
     rep ? (AI_PIN?"report del ":"ultimo report ")+aiTs(rep.ts)+" · "+src+(rep.model?" ("+rep.model+")":"") :
     "prossima analisi alle "+String(AI.ai.hour).padStart(2,"0")+":00";
   const rb=document.getElementById("aiRunBtn");
-  rb.style.display=(ME&&ME.role==="admin")?"":"none"; rb.disabled=!!st.running;
+  rb.style.display=canOp()?"":"none"; rb.disabled=!!st.running;
   rb.textContent=st.running?"… in corso":"↻ analizza";
   document.getElementById("aiTabs").innerHTML=AI_TABS.map(([k,l])=>`<button type="button" class="aitab ${AI_TAB===k?"on":""}" data-aitab="${k}">${l}</button>`).join("")
     +(AI_TAB==="trend"||AI_TAB==="agenti"?`<button type="button" class="aitab tg2 ${AI_LOGSCALE?"on":""}" data-ailog="1" title="Scala logaritmica sui grafici di conteggio (riavvii, pacchetti, SAI)">log</button>`:"");
@@ -4114,7 +4290,7 @@ function renderAi(){
     const effTxt=Object.keys(effs).map(k=>effs[k]+" "+k).join(" · ")||"—";
     const tiles=[
       {v:aiNum(f.health,0), l:"Salute flotta", s:(f.online??"—")+"/"+(f.hosts??"—")+" online", c:aiRag(f.health), t:"server"},
-      {v:aiNum(f.availability_30d,2,"%"), l:"Disponibilità", s:(days<30?"su "+days+" gg":"30 gg")+" · "+(f.outages_30d||0)+" interr.", c:aiAvailC(f.availability_30d), t:"trend"},
+      {v:aiNum(f.availability_30d,2,"%"), l:"Disponibilità", s:(days<30?"su "+days+" gg":"30 gg")+" · "+(f.outages_30d||0)+" interr."+(aiRawDiff(f.availability_30d,f.availability_30d_raw)?" · grezzo "+aiNum(f.availability_30d_raw,2,"%"):""), c:aiAvailC(f.availability_30d), t:"trend"},
       {v:f.upgradable??"—", l:"Da aggiornare", s:(f.reboot_pending||0)+" riavvii pendenti", c:(f.reboot_pending||f.upgradable>=10)?"amber":"green", t:"log"},
       {v:(f.automation_known? f.automation_ok+"/"+f.automation_known:"—"), l:"Automatismi", s:"aggiorn. automatici ok", c:!f.automation_known?"":f.automation_ok===f.automation_known?"green":"amber", t:"log"},
       {v:aiNum((f.scores||{}).security,0), l:"Sicurezza", s:(f.cve_exploit||0)+" CVE exploit", c:aiRag((f.scores||{}).security), t:"server"},
@@ -4146,12 +4322,13 @@ function renderAi(){
     hs.map(x=>{ const s=x.stability, u=x.updates, c=x.capacity, se=x.security;
       return `<tr><td><b>${escapeHtml(x.host)}</b>${x.online===false?' <span class="prio alta">offline</span>':""}</td>
       <td class="num"><span class="sc ${x.rag}">${aiNum(x.health,0)}</span></td>
-      <td class="num">${aiNum(s.availability_7d,2,"%")}</td><td class="num">${aiNum(s.availability_30d,2,"%")}</td>
+      <td class="num">${aiAvailCell(s.availability_7d,s.availability_7d_raw)}</td><td class="num">${aiAvailCell(s.availability_30d,s.availability_30d_raw)}</td>
       <td class="num">${s.outages_30d?aiNum(s.mtbf_h,0):"∞"}</td><td class="num">${s.reboots_30d}</td>
       <td class="num">${u.upgradable??"—"}</td><td>${u.reboot_required?`<span class="prio media">da ${u.reboot_pending_days} gg</span>`:"no"}</td>
       <td title="${escapeHtml((u.automation_issues||[]).join("; "))}"><span class="stdot ${aiSt(u.automation==="ok"?"ok":u.automation==="n/d"?"":"attenzione")}" style="display:inline-block"></span> ${escapeHtml(u.automation)}${u.unattended_last_run_h!=null?" · "+aiNum(u.unattended_last_run_h,0)+"h fa":""}</td>
       <td class="num">${se.sai_max_7d??"—"}</td><td class="num">${se.cve_exploit??"—"}</td><td class="num">${aiNum(c.disk_max_pct,0,"%")}</td><td class="num">${c.disk_days_to_90??"—"}</td><td>${escapeHtml(c.efficiency)}</td></tr>`; }).join("")+`</table></div>
-    <div class="aimut" style="margin-top:8px">Salute = 35% stabilità + 25% aggiornamenti + 20% sicurezza + 20% capacità. I KPI li calcola il collector; gli agenti li commentano.</div>`;
+    <div class="aimut" style="margin-top:8px">Salute = 35% stabilità + 25% aggiornamenti + 20% sicurezza + 20% capacità. I KPI li calcola il collector; gli agenti li commentano.
+      La disponibilità esclude i fermi annotati nel registro manutenzioni (riavvii approvati, problemi risolti); sotto, in piccolo, il valore grezzo.</div>`+aiDiagHtml(hs);
   } else if(AI_TAB==="trend"){
     h+=`<div class="aigrid">${aiTrendCharts(f,["availability","reboots","upgradable","sai","mem"])}</div>`;
   } else if(AI_TAB==="log"){
@@ -4186,7 +4363,7 @@ function renderAiDrawer(){
     hs.map(x=>{ const s=x.stability, u=x.updates, c=x.capacity, se=x.security;
       return `<tr><td><b>${escapeHtml(x.host)}</b>${x.online===false?' <span class="prio alta">offline</span>':""}</td>
       <td class="num"><span class="sc ${x.rag}">${aiNum(x.health,0)}</span></td>
-      <td class="num">${aiNum(s.availability_7d,2,"%")}</td><td class="num">${aiNum(s.availability_30d,2,"%")}</td>
+      <td class="num">${aiAvailCell(s.availability_7d,s.availability_7d_raw)}</td><td class="num">${aiAvailCell(s.availability_30d,s.availability_30d_raw)}</td>
       <td class="num">${s.outages_30d?aiNum(s.mtbf_h,0):"∞"}</td><td class="num">${s.reboots_30d}</td>
       <td class="num">${u.upgradable??"—"}</td><td>${u.reboot_required?`<span class="prio media">da ${u.reboot_pending_days} gg</span>`:"no"}</td>
       <td title="${escapeHtml((u.automation_issues||[]).join("; "))}"><span class="stdot ${aiSt(u.automation==="ok"?"ok":u.automation==="n/d"?"":"attenzione")}" style="display:inline-block"></span> ${escapeHtml(u.automation)}${u.unattended_last_run_h!=null?" · "+aiNum(u.unattended_last_run_h,0)+"h fa":""}</td>

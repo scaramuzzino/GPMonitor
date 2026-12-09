@@ -52,8 +52,8 @@ barra KPI di sicurezza, tabella SAI per server con drill-down e feed Security Ch
   ACTIVE_ATTACK/UNKNOWN con hysteresis, timeline SAI per server, Security Changes feed
   deduplicato, correlazione listening vs nmap reachable, drawer di drill-down. Tutto
   collector-side, sonda invariata.
-- **Sicurezza**: web in ascolto solo su rete fidata, autenticazione (primo utente = admin),
-  cookie di sessione firmati HMAC, gestione utenti.
+- **Sicurezza**: web in ascolto solo su rete fidata, login con **MFA TOTP obbligatorio per tutti**,
+  sessioni revocabili, blocco tentativi, ruoli admin/operatore/sola lettura, registro accessi.
 - **Analisi AI della flotta**: pannello affiancato a Sicurezza/Flussi con KPI giornalieri calcolati
   dal collector (disponibilità, interruzioni/MTBF, riavvii, aggiornamenti e riavvii pendenti, salute
   degli aggiornamenti automatici, CVE con exploit, disco e giorni al 90%, resa RAM/CPU) e quattro
@@ -396,8 +396,27 @@ usa-e-getta, mai salvata) per l'auto-installazione su Linux.
 
 ### Primo accesso
 
-Apri `http://<MON_BIND>`: il **primo utente** che si registra diventa **admin**; i successivi
-restano in attesa di approvazione.
+Apri `http://<MON_BIND>`: a DB vuoto si crea l'**amministratore iniziale** e si configura subito l'MFA.
+Dopo, la registrazione è chiusa: gli utenti li crea un admin da **👥 Utenti** (password temporanea mostrata una
+volta sola; al primo accesso l'utente configura l'MFA e sceglie la sua password).
+
+### Login, MFA e utenti
+
+- **MFA obbligatorio**: TOTP a 6 cifre (Google Authenticator, 1Password, Authy…), QR al primo accesso,
+  10 codici di recupero monouso. Senza MFA configurato nessuna sessione è valida. Un codice già usato è rifiutato.
+- **Password**: almeno 12 caratteri, non contenenti il nome utente; PBKDF2-SHA256 600k iterazioni
+  (le vecchie a 200k vengono ri-hashate al login; quelle sotto policy vanno cambiate al login).
+- **Blocco**: 5 tentativi falliti (password o codice) → account bloccato 15 min; 20 fallimenti in 15 min da un IP → IP bloccato.
+- **Sessioni**: lato server (token casuale, in DB solo l'hash), max `MON_SESSION_HOURS` (12 h) e
+  `MON_SESSION_IDLE_MIN` (120 min) di inattività; cookie `HttpOnly; SameSite=Strict` (+`Secure` dietro HTTPS).
+  Elenco e chiusura delle sessioni per utente e per admin.
+- **Ruoli**: *amministratore* tutto · *operatore* azioni sulla flotta, notturna, backup, scansioni, analisi ·
+  *sola lettura* solo consultazione. Le modifiche agli utenti richiedono una **conferma MFA** (valida 10 min).
+- **Gestione utenti** (modale centrale): crea, modifica, ruolo, disattiva/riattiva, elimina, sblocca,
+  reset password (temporanea), reset MFA, sessioni attive, **registro accessi** (365 giorni).
+- **Emergenza** (admin che ha perso telefono e codici), a monitor fermo:
+  `docker compose stop gpmon && docker compose run --rm gpmon python3 /app/app.py reset-mfa <utente> && docker compose up -d`
+  (anche `users`, `unlock <utente>`, `reset-password <utente>`).
 
 ---
 
@@ -442,7 +461,7 @@ riavviare.
 - **Sonda read-only a comando forzato**: la chiave di monitoraggio non dà shell, esegue solo la sonda.
 - **Nessuna dipendenza pip** (stdlib), nessun dato verso il cloud — salvo `vulners` (nmap) e il DB CVE di Trivy (SBOM/NIS2), usati solo su richiesta.
 - **Canale di controllo blindato**: le azioni (Docker/GitLab/Mail) passano da una chiave SSH a **comando forzato** con **whitelist** (nessuna shell, nessun `rm`/`mv`, nessun argomento libero), richiedono ruolo **admin** e sono **tracciate in audit**.
-- **Auth**: primo utente = admin; password pbkdf2-hmac-sha256; cookie di sessione firmati HMAC (TTL 7g).
+- **Auth**: MFA TOTP obbligatorio, password pbkdf2-hmac-sha256 600k, sessioni lato server revocabili (12 h / 120 min), blocco a 5 tentativi, audit accessi.
 - **Segreti** (chiave privata di monitoraggio, `data/`) esclusi dal versionamento via `.gitignore`.
 
 ---
