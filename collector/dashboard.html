@@ -380,6 +380,7 @@
   .flowtabs{display:flex;gap:6px;flex-wrap:wrap}
   .snk{width:100%;overflow-x:auto}
   .snk svg{display:block}
+  .snk text{paint-order:stroke;stroke:rgba(13,17,23,.88);stroke-width:3px;stroke-linejoin:round}
   .snk .nlab{fill:var(--fg);font-size:11px}
   .snk .nsub{fill:var(--mut);font-size:9.5px}
   .snk .plab{fill:var(--fg);font-size:10.5px;font-weight:600}
@@ -391,6 +392,20 @@
   @keyframes flowin{to{stroke-dashoffset:-26.2}}
   @keyframes flowout{to{stroke-dashoffset:-42}}
   .snk .half{font-size:10.5px;font-weight:700;letter-spacing:.08em}
+  .snk .chev{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.95;filter:brightness(1.35)}
+  .svcwrap{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+  .svct{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--fg);margin-bottom:10px}
+  .svct span{font-weight:400;text-transform:none;letter-spacing:0;color:var(--mut);margin-left:8px}
+  .svct i{font-style:normal}
+  .svcgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+  .svcc{background:#0d1117;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .svch{font-weight:700;color:var(--accent);margin-bottom:6px}.svch span{color:var(--mut);font-weight:400;font-size:11px;margin-left:6px}
+  .svcr{display:flex;align-items:center;gap:7px;padding:4px 0;border-top:1px solid #161b22;font-size:12px}
+  .svcd{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+  .svcj{color:var(--mut);font-size:10.5px}
+  .svcps{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+  .svcp{border:1px solid;border-radius:6px;padding:0 5px;font-size:10.5px;font-family:ui-monospace,monospace}
+  .svcn{min-width:54px;text-align:right;color:var(--mut);font-size:11px}.svcn.on{color:var(--ok);font-weight:700}
   .flowdash .snk .half{font-size:12px}
   @media (prefers-reduced-motion:reduce){.snk .fl{animation:none}}
   .flowdash .mhead{flex-wrap:wrap}
@@ -1764,159 +1779,189 @@ function statSummary(pts){
 const PORT_PAL = ["#58a6ff","#3fb950","#f0883e","#bc8cff","#f778ba","#39d0d8","#d29922","#ff7b72"];
 
 
-// aggrega una direzione su PIÙ server: top 12 IP · 10 porte globali; ogni flusso tiene l'host
-function sankeyDirMulti(entries, dir){
-  const all=[];
-  entries.forEach(e=>{ ((e.flows||{})[dir]||[]).forEach(f=>all.push({host:e.host, ip:f.ip, port:+f.port, n:f.n})); });
-  const ipTot={}, portTot={};
-  all.forEach(f=>{ ipTot[f.ip]=(ipTot[f.ip]||0)+f.n; portTot[f.port]=(portTot[f.port]||0)+f.n; });
-  const ipKeep=new Set(Object.entries(ipTot).sort((a,b)=>b[1]-a[1]).slice(0,12).map(e=>e[0]));
-  const portKeep=new Set(Object.entries(portTot).sort((a,b)=>b[1]-a[1]).slice(0,10).map(e=>+e[0]));
-  const shown=all.filter(f=>ipKeep.has(f.ip)&&portKeep.has(f.port));
-  const ipVal={}, portVal={}, hostVal={}; let total=0;
-  shown.forEach(f=>{ ipVal[f.ip]=(ipVal[f.ip]||0)+f.n; portVal[f.port]=(portVal[f.port]||0)+f.n;
-                     hostVal[f.host]=(hostVal[f.host]||0)+f.n; total+=f.n; });
-  return {shown, ipVal, portVal, hostVal, total,
-          ips:Object.keys(ipVal).sort((a,b)=>ipVal[b]-ipVal[a]),
-          ports:Object.keys(portVal).map(Number).sort((a,b)=>portVal[b]-portVal[a]),
-          moreIp:Object.keys(ipTot).length-Object.keys(ipVal).length,
-          morePort:Object.keys(portTot).length-Object.keys(portVal).length};
+// flussi normalizzati di una direzione: processi dell'host ("in"/"out") + container ("cin"/"cout")
+function snkInternal(ip){ ip=String(ip||"").replace(/^::ffff:/,"");
+  return /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|f[cd]|fe80)/i.test(ip); }
+function flowItems(entries, dir, withInt){
+  const out=[];
+  entries.forEach(e=>{ const f=e.flows||{};
+    (f[dir]||[]).forEach(x=>{ const it=snkInternal(x.ip)?1:0; if(it&&!withInt) return;
+      out.push({host:e.host, ip:x.ip, port:+x.port, svc:"host", n:x.n}); });
+    (f[dir==="in"?"cin":"cout"]||[]).forEach(x=>{ if(x.int&&!withInt) return;
+      out.push({host:e.host, ip:x.ip, port:+x.port, svc:x.svc||"?", n:x.n}); });
+  });
+  return out;
 }
+// aggrega una direzione su PIÙ server: top IP · porte · servizi; ogni flusso tiene host e container
+function sankeyDirMulti(entries, dir, withInt){
+  const all=flowItems(entries, dir, withInt).map(f=>({...f, sk:f.host+"/"+f.svc}));
+  const tot=(k)=>{ const m={}; all.forEach(f=>m[f[k]]=(m[f[k]]||0)+f.n); return m; };
+  const ipTot=tot("ip"), portTot=tot("port"), svcTot=tot("sk");
+  const keep=(m,n)=>new Set(Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,n).map(e=>e[0]));
+  const ipKeep=keep(ipTot,14), portKeep=keep(portTot,12), svcKeep=keep(svcTot,16);
+  const shown=all.filter(f=>ipKeep.has(f.ip)&&portKeep.has(String(f.port))&&svcKeep.has(f.sk));
+  const ipVal={}, portVal={}, svcVal={}, hostVal={}, svcMeta={}; let total=0;
+  shown.forEach(f=>{ ipVal[f.ip]=(ipVal[f.ip]||0)+f.n; portVal[f.port]=(portVal[f.port]||0)+f.n;
+    svcVal[f.sk]=(svcVal[f.sk]||0)+f.n; hostVal[f.host]=(hostVal[f.host]||0)+f.n; total+=f.n;
+    svcMeta[f.sk]={host:f.host, svc:f.svc}; });
+  const srt=m=>Object.keys(m).sort((a,b)=>m[b]-m[a]);
+  return {shown, ipVal, portVal, svcVal, svcMeta, hostVal, total,
+          ips:srt(ipVal), ports:srt(portVal).map(Number), svcs:srt(svcVal),
+          moreIp:Object.keys(ipTot).length-Object.keys(ipVal).length,
+          morePort:Object.keys(portTot).length-Object.keys(portVal).length,
+          moreSvc:Object.keys(svcTot).length-Object.keys(svcVal).length};
+}
+function svcProj(entries, host, svc){
+  const e=entries.find(x=>x.host===host); const s=((e&&e.flows&&e.flows.svcs)||[]).find(x=>x.name===svc);
+  return s&&s.proj||"";
+}
+function hueCol(s){ let h=0; for(const c of String(s)) h=(h*31+c.charCodeAt(0))%360; return `hsl(${h},55%,58%)`; }
 
-// entries: [{host, flows:{in,out}}] (uno o più server) ; dirs: sottoinsieme di ["in","out"]
-// una direzione: IP → porte → SERVER(i) ; entrambe: IP → porte → SERVER(i) → porte → IP
+// entries: [{host, flows}] ; dirs: ⊆ ["in","out","int"]
+// ingresso: IP → porta → servizio → SERVER ; uscita: SERVER → servizio → porta → IP ; entrambe: server al centro
 function drawSankey(box, entries, dirs){
   const empty = m => { box.innerHTML = `<div class="snk-empty">${m}</div>`; };
   entries=(entries||[]).filter(e=>e&&e.flows);
   if(!entries.length) return empty("nessun server selezionato");
-  const din = dirs.includes("in")  ? sankeyDirMulti(entries,"in")  : null;
-  const dout= dirs.includes("out") ? sankeyDirMulti(entries,"out") : null;
+  const withInt=dirs.includes("int");
+  const din = dirs.includes("in")  ? sankeyDirMulti(entries,"in",withInt)  : null;
+  const dout= dirs.includes("out") ? sankeyDirMulti(entries,"out",withInt) : null;
   const hasIn = !!(din && din.shown.length), hasOut = !!(dout && dout.shown.length);
   if(!hasIn && !hasOut) return empty("nessuna connessione da mostrare per i server/direzioni selezionati");
 
-  // nodi server: unione degli host presenti (ordinati per traffico); valore = max(in,out) nel caso bidirezionale
   const srvHosts=[...new Set([...(hasIn?Object.keys(din.hostVal):[]), ...(hasOut?Object.keys(dout.hostVal):[])])];
-  const srvNodeVal=h=>{ const i=hasIn?(din.hostVal[h]||0):0, o=hasOut?(dout.hostVal[h]||0):0;
-    return (hasIn&&hasOut)?Math.max(i,o):(hasIn?i:o); };
+  const srvNodeVal=h=>{ const i=hasIn?(din.hostVal[h]||0):0, o=hasOut?(dout.hostVal[h]||0):0; return Math.max(i,o); };
   srvHosts.sort((a,b)=>srvNodeVal(b)-srvNodeVal(a));
   const multi=srvHosts.length>1;
   const srvColTotal=srvHosts.reduce((s,h)=>s+srvNodeVal(h),0)||1;
 
-  const nodeW=13, G=12, padT=46, padB=16, W=Math.max(680, box.clientWidth);
+  const nodeW=13, G=24, padT=68, padB=16, W=Math.max(hasIn&&hasOut?1180:860, box.clientWidth);
   const colTotalMax=Math.max(hasIn?din.total:0, hasOut?dout.total:0, srvColTotal, 1);
   const counts=[srvHosts.length||1];
-  if(hasIn)  counts.push(din.ips.length, din.ports.length);
-  if(hasOut) counts.push(dout.ips.length, dout.ports.length);
+  if(hasIn)  counts.push(din.ips.length, din.ports.length, din.svcs.length);
+  if(hasOut) counts.push(dout.ips.length, dout.ports.length, dout.svcs.length);
   const kmax=Math.max(...counts, 1);
-  const fb=box.closest(".flowbody"), fillH=fb?fb.clientHeight-padT-padB-46:0;
-  const availH=Math.max(160, kmax*30, fillH);
+  const fb=box.closest(".flowbody"), fillH=fb?fb.clientHeight-padT-padB-60:0;
+  const availH=Math.max(180, kmax*40, Math.min(fillH, 900));
   const scale=(availH-(kmax-1)*G)/colTotalMax;
   const H=availH+padT+padB;
 
-  // posizioni colonne (bordo sinistro del nodo)
-  let X;
-  if(hasIn && hasOut) X={ipin:120, portin:Math.round(W*0.31), srv:Math.round((W-nodeW)/2), portout:Math.round(W*0.63), ipout:W-120-nodeW};
-  else if(hasIn)      X={ipin:150, portin:Math.round((W-nodeW)/2), srv:W-150-nodeW};
-  else                X={srv:150, portout:Math.round((W-nodeW)/2), ipout:W-150-nodeW};
+  // colonne: posizioni uniformi tra i margini delle etichette IP
+  const cols = hasIn&&hasOut ? ["ipin","portin","svcin","srv","svcout","portout","ipout"]
+             : hasIn ? ["ipin","portin","svcin","srv"] : ["srv","svcout","portout","ipout"];
+  const mL = cols[0]==="ipin"?130:150, mR = cols[cols.length-1]==="ipout"?130:170;
+  const X={}; cols.forEach((c,i)=>X[c]=Math.round(mL+i*(W-mL-mR-nodeW)/(cols.length-1)));
 
   function layout(items,x){
     const k=items.length, colH=items.reduce((s,it)=>s+it.val*scale,0)+(k-1)*G;
     let y=padT+(availH-colH)/2;
-    items.forEach(it=>{ it.x=x; it.y0=y; it.h=Math.max(1.5,it.val*scale); it.inOff=y; it.outOff=y; y+=it.h+G; });
-    return items;
+    items.forEach((it,i)=>{ it.idx=i; it.x=x; it.y0=y; it.h=Math.max(1.5,it.val*scale); it.inOff=y; it.outOff=y; y+=it.h+G; });
+    const m={}; items.forEach(it=>m[it.key]=it); return m;
   }
-  // colore per porta condiviso fra le due direzioni
   const allPorts=[...new Set([...(hasIn?din.ports:[]), ...(hasOut?dout.ports:[])])];
   const portColor={}; allPorts.forEach((p,i)=>portColor[p]=PORT_PAL[i%PORT_PAL.length]);
+  const svcNode=(d,k)=>{ const m=d.svcMeta[k], proj=m.svc==="host"?"":svcProj(entries,m.host,m.svc);
+    return {key:k, val:d.svcVal[k], label:m.svc==="host"?"host · processi":m.svc,
+            sub:[proj, multi?m.host:""].filter(Boolean).join(" · "), col:m.svc==="host"?"#8b949e":hueCol(proj||m.svc)}; };
 
-  const srvN=layout(srvHosts.map(h=>({key:h, val:srvNodeVal(h), label:h,
-      inv:hasIn?(din.hostVal[h]||0):0, outv:hasOut?(dout.hostVal[h]||0):0})), X.srv);
-  const srvMap={}; srvN.forEach((n,i)=>{n.idx=i; srvMap[n.key]=n;});
-
-  let ipinN=[],portinN=[],ipoutN=[],portoutN=[];
+  const N={};
+  N.srv=layout(srvHosts.map(h=>({key:h, val:srvNodeVal(h), label:h, inv:hasIn?(din.hostVal[h]||0):0, outv:hasOut?(dout.hostVal[h]||0):0})), X.srv);
   if(hasIn){
-    ipinN=layout(din.ips.map(ip=>({key:ip,val:din.ipVal[ip],label:ip,sub:din.ipVal[ip]+" conn"})), X.ipin);
-    portinN=layout(din.ports.map(p=>({key:p,val:din.portVal[p],label:portLabel(p),col:portColor[p]})), X.portin);
+    N.ipin=layout(din.ips.map(ip=>({key:ip,val:din.ipVal[ip],label:ip,sub:din.ipVal[ip]+" conn"})), X.ipin);
+    N.portin=layout(din.ports.map(p=>({key:String(p),val:din.portVal[p],label:portLabel(p),col:portColor[p]})), X.portin);
+    N.svcin=layout(din.svcs.map(k=>svcNode(din,k)), X.svcin);
   }
   if(hasOut){
-    portoutN=layout(dout.ports.map(p=>({key:p,val:dout.portVal[p],label:portLabel(p),col:portColor[p]})), X.portout);
-    ipoutN=layout(dout.ips.map(ip=>({key:ip,val:dout.ipVal[ip],label:ip,sub:dout.ipVal[ip]+" conn"})), X.ipout);
+    N.svcout=layout(dout.svcs.map(k=>svcNode(dout,k)), X.svcout);
+    N.portout=layout(dout.ports.map(p=>({key:String(p),val:dout.portVal[p],label:portLabel(p),col:portColor[p]})), X.portout);
+    N.ipout=layout(dout.ips.map(ip=>({key:ip,val:dout.ipVal[ip],label:ip,sub:dout.ipVal[ip]+" conn"})), X.ipout);
   }
-  const ipinMap={}; ipinN.forEach((n,i)=>{n.idx=i; ipinMap[n.key]=n;});
-  const portinMap={}; portinN.forEach((n,i)=>{n.idx=i; portinMap[n.key]=n;});
-  const ipoutMap={}; ipoutN.forEach((n,i)=>{n.idx=i; ipoutMap[n.key]=n;});
-  const portoutMap={}; portoutN.forEach((n,i)=>{n.idx=i; portoutMap[n.key]=n;});
 
-  let ribbons="", flows="";
+  let ribbons="", flows="", chev="";
   function ribbon(a,b,v,color,lab,dir){
     const L=a.x<b.x?a:b, R=a.x<b.x?b:a;
     const sx=L.x+nodeW, dx=R.x, mx=(sx+dx)/2;
     const sy0=L.outOff, sy1=L.outOff+v*scale; L.outOff=sy1;
     const dy0=R.inOff,  dy1=R.inOff +v*scale; R.inOff=dy1;
-    ribbons+=`<path d="M${sx.toFixed(1)},${sy0.toFixed(1)} C${mx.toFixed(1)},${sy0.toFixed(1)} ${mx.toFixed(1)},${dy0.toFixed(1)} ${dx.toFixed(1)},${dy0.toFixed(1)} L${dx.toFixed(1)},${dy1.toFixed(1)} C${mx.toFixed(1)},${dy1.toFixed(1)} ${mx.toFixed(1)},${sy1.toFixed(1)} ${sx.toFixed(1)},${sy1.toFixed(1)} Z" fill="${color}" fill-opacity=".30"><title>${escapeHtml(lab)} · ${v} conn</title></path>`;
-    const cy0=(sy0+sy1)/2, cy1=(dy0+dy1)/2, sw=dir==="in"?Math.max(3,Math.min(v*scale*0.5,8)):Math.max(1.6,Math.min(v*scale*0.4,6)), dur=Math.max(0.6,4.5/Math.sqrt(v)).toFixed(2);
+    ribbons+=`<path d="M${sx.toFixed(1)},${sy0.toFixed(1)} C${mx.toFixed(1)},${sy0.toFixed(1)} ${mx.toFixed(1)},${dy0.toFixed(1)} ${dx.toFixed(1)},${dy0.toFixed(1)} L${dx.toFixed(1)},${dy1.toFixed(1)} C${mx.toFixed(1)},${dy1.toFixed(1)} ${mx.toFixed(1)},${sy1.toFixed(1)} ${sx.toFixed(1)},${sy1.toFixed(1)} Z" fill="${color}" fill-opacity=".28"><title>${escapeHtml(lab)} · ${v} conn</title></path>`;
+    const cy0=(sy0+sy1)/2, cy1=(dy0+dy1)/2, th=v*scale, sw=dir==="in"?Math.max(3,Math.min(th*0.5,8)):Math.max(1.6,Math.min(th*0.4,6)), dur=Math.max(0.6,4.5/Math.sqrt(v)).toFixed(2);
     flows+=`<path class="fl f${dir}" d="M${sx.toFixed(1)},${cy0.toFixed(1)} C${mx.toFixed(1)},${cy0.toFixed(1)} ${mx.toFixed(1)},${cy1.toFixed(1)} ${dx.toFixed(1)},${cy1.toFixed(1)}" stroke="${color}" stroke-width="${sw.toFixed(1)}" style="animation-duration:${dur}s"/>`;
+    // freccia del verso a metà nastro (tangente della curva in t=0.5)
+    const ang=Math.atan2(1.5*(cy1-cy0), 0.75*(dx-sx))*180/Math.PI, s=Math.max(4,Math.min(th*0.45,9));
+    chev+=`<path class="chev" d="M${-s},${-s} L${s*0.6},0 L${-s},${s}" transform="translate(${mx.toFixed(1)},${((cy0+cy1)/2).toFixed(1)}) rotate(${ang.toFixed(1)})" stroke="${color}"/>`;
   }
-  function aggr(list, ka, kb){ const m={}; list.forEach(f=>{const k=f[ka]+"|"+f[kb]; m[k]=(m[k]||0)+f.n;});
-    return Object.keys(m).map(k=>{const p=k.split("|"); return {[ka]:p[0],[kb]:p[1],n:m[k]};}); }
+  // collega due colonne aggregando per (chiave A, chiave B, porta) così il nastro conserva il colore della porta
+  function link(list, colA, colB, ka, kb, dir){
+    const m={}; list.forEach(f=>{ const k=f[ka]+"\u0001"+f[kb]+"\u0001"+f.port; m[k]=(m[k]||0)+f.n; });
+    Object.keys(m).map(k=>{ const p=k.split("\u0001"); return {a:p[0], b:p[1], port:+p[2], n:m[k]}; })
+      .filter(r=>N[colA][r.a]&&N[colB][r.b])
+      .sort((x,y)=>(N[colA][x.a].idx-N[colA][y.a].idx)||(N[colB][x.b].idx-N[colB][y.b].idx))
+      .forEach(r=>{ const A=N[colA][r.a], B=N[colB][r.b];
+        ribbon(A, B, r.n, portColor[r.port], A.label+" → "+B.label+" ("+portLabel(r.port)+")", dir); });
+  }
   if(hasIn){
-    // IP → porta (aggregato per ip,porta)
-    aggr(din.shown,"ip","port").map(f=>({ip:f.ip,port:+f.port,n:f.n}))
-      .sort((x,y)=>(ipinMap[x.ip].idx-ipinMap[y.ip].idx)||(portinMap[x.port].idx-portinMap[y.port].idx))
-      .forEach(f=>ribbon(ipinMap[f.ip], portinMap[f.port], f.n, portinMap[f.port].col, ipinMap[f.ip].label+" → "+portinMap[f.port].label, "in"));
-    // porta → server (aggregato per porta,host)
-    aggr(din.shown,"port","host").map(f=>({port:+f.port,host:f.host,n:f.n}))
-      .sort((x,y)=>(portinMap[x.port].idx-portinMap[y.port].idx)||(srvMap[x.host].idx-srvMap[y.host].idx))
-      .forEach(f=>ribbon(portinMap[f.port], srvMap[f.host], f.n, portinMap[f.port].col, portinMap[f.port].label+" → "+f.host, "in"));
+    const L=din.shown.map(f=>({...f, port:f.port, p:String(f.port)}));
+    link(L,"ipin","portin","ip","p","in"); link(L,"portin","svcin","p","sk","in"); link(L,"svcin","srv","sk","host","in");
   }
   if(hasOut){
-    // server → porta (aggregato per host,porta)
-    aggr(dout.shown,"host","port").map(f=>({host:f.host,port:+f.port,n:f.n}))
-      .sort((x,y)=>(srvMap[x.host].idx-srvMap[y.host].idx)||(portoutMap[x.port].idx-portoutMap[y.port].idx))
-      .forEach(f=>ribbon(srvMap[f.host], portoutMap[f.port], f.n, portoutMap[f.port].col, f.host+" → "+portoutMap[f.port].label, "out"));
-    // porta → IP (aggregato per porta,ip)
-    aggr(dout.shown,"port","ip").map(f=>({port:+f.port,ip:f.ip,n:f.n}))
-      .sort((x,y)=>(portoutMap[x.port].idx-portoutMap[y.port].idx)||(ipoutMap[x.ip].idx-ipoutMap[y.ip].idx))
-      .forEach(f=>ribbon(portoutMap[f.port], ipoutMap[f.ip], f.n, portoutMap[f.port].col, portoutMap[f.port].label+" → "+ipoutMap[f.ip].label, "out"));
+    const L=dout.shown.map(f=>({...f, p:String(f.port)}));
+    link(L,"srv","svcout","host","sk","out"); link(L,"svcout","portout","sk","p","out"); link(L,"portout","ipout","p","ip","out");
   }
 
   function rect(n,col,title){ return `<rect x="${n.x}" y="${n.y0.toFixed(1)}" width="${nodeW}" height="${n.h.toFixed(1)}" rx="2" fill="${col}">${title?`<title>${escapeHtml(title)}</title>`:""}</rect>`; }
   const txt=(x,y,anc,cls,s,extra="")=>`<text x="${(+x).toFixed(1)}" y="${(+y).toFixed(1)}" text-anchor="${anc}" class="${cls}" ${extra}>${escapeHtml(s)}</text>`;
   let svg="";
-  const cap=(x,t)=>`<text x="${x}" y="16" text-anchor="middle" class="col-cap">${t}</text>`;
-  if(hasIn)  svg+=cap(X.ipin+nodeW/2,"IP remoti (in)")+cap(X.portin+nodeW/2,"porte in");
-  if(hasOut) svg+=cap(X.portout+nodeW/2,"porte out")+cap(X.ipout+nodeW/2,"IP remoti (out)");
-  svg+=cap(X.srv+nodeW/2, multi?("server ("+srvHosts.length+")"):"server");
+  const cap=(c,t)=>`<text x="${X[c]+nodeW/2}" y="16" text-anchor="middle" class="col-cap">${t}</text>`;
+  if(hasIn)  svg+=cap("ipin","IP remoti (origine)")+cap("portin","porta pubblica")+cap("svcin","servizio / container");
+  if(hasOut) svg+=cap("svcout","servizio / container")+cap("portout","porta remota")+cap("ipout","IP remoti (destinazione)");
+  svg+=cap("srv", multi?("server ("+srvHosts.length+")"):"server");
   const IN_C="#58a6ff", OUT_C="#3fb950";
   if(hasIn){ const x0=4, x1=X.srv-4;
     svg=`<rect x="${x0}" y="24" width="${x1-x0}" height="${H-24}" rx="8" fill="${IN_C}" fill-opacity=".045"/>`+svg
-      +`<text x="${((x0+x1)/2).toFixed(1)}" y="38" text-anchor="middle" class="half" fill="${IN_C}">● INGRESSO · VERSO IL SERVER →</text>`; }
+      +`<text x="${((x0+x1)/2).toFixed(1)}" y="40" text-anchor="middle" class="half" fill="${IN_C}">▶ INGRESSO · INTERNET → PORTA → SERVIZIO → SERVER ▶</text>`; }
   if(hasOut){ const x0=X.srv+nodeW+4, x1=W-4;
     svg=`<rect x="${x0}" y="24" width="${x1-x0}" height="${H-24}" rx="8" fill="${OUT_C}" fill-opacity=".045"/>`+svg
-      +`<text x="${((x0+x1)/2).toFixed(1)}" y="38" text-anchor="middle" class="half" fill="${OUT_C}">━ USCITA · DAL SERVER →</text>`; }
-  svg+=ribbons+`<g class="flows">${flows}</g>`;
+      +`<text x="${((x0+x1)/2).toFixed(1)}" y="40" text-anchor="middle" class="half" fill="${OUT_C}">▶ USCITA · SERVER → SERVIZIO → PORTA → DESTINAZIONE ▶</text>`; }
+  svg+=ribbons+`<g class="flows">${flows}</g><g class="chevs">${chev}</g>`;
   const arrow=(n,col)=>{ const ax=n.x+nodeW+2, cy=n.y0+n.h/2; return `<path d="M${ax},${(cy-5).toFixed(1)} L${ax+7},${cy.toFixed(1)} L${ax},${(cy+5).toFixed(1)} Z" fill="${col}"/>`; };
-  ipinN.forEach(n=>{ const cy=n.y0+n.h/2; svg+=rect(n,"#6e7681")+txt(n.x-6,cy-1,"end","nlab",n.label)+txt(n.x-6,cy+10,"end","nsub",n.sub); });
-  portinN.forEach(n=>{ svg+=rect(n,n.col)+arrow(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
-  portoutN.forEach(n=>{ svg+=rect(n,n.col)+arrow(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); });
-  ipoutN.forEach(n=>{ const cy=n.y0+n.h/2; svg+=rect(n,"#6e7681")+txt(n.x+nodeW+6,cy-1,"start","nlab",n.label)+txt(n.x+nodeW+6,cy+10,"start","nsub",n.sub); });
-  // server: uno o più nodi
-  srvN.forEach(n=>{
+  (N.ipin?Object.values(N.ipin):[]).forEach(n=>{ const cy=n.y0+n.h/2; svg+=rect(n,"#6e7681")+txt(n.x-6,cy-1,"end","nlab",n.label)+txt(n.x-6,cy+10,"end","nsub",n.sub); });
+  ["portin","portout"].forEach(c=>(N[c]?Object.values(N[c]):[]).forEach(n=>{ svg+=rect(n,n.col)+arrow(n,n.col)+txt(n.x+nodeW/2,n.y0-3,"middle","plab",n.label); }));
+  ["svcin","svcout"].forEach(c=>(N[c]?Object.values(N[c]):[]).forEach(n=>{
+    svg+=rect(n,n.col,n.label+(n.sub?" · "+n.sub:"")+" · "+n.val+" conn")+arrow(n,n.col)
+       +txt(n.x+nodeW+12,n.y0+n.h/2-(n.sub?1:-4),"start","plab",n.label,`style="fill:${n.col}"`)+(n.sub?txt(n.x+nodeW+12,n.y0+n.h/2+10,"start","nsub",n.sub):""); }));
+  (N.ipout?Object.values(N.ipout):[]).forEach(n=>{ const cy=n.y0+n.h/2; svg+=rect(n,"#6e7681")+txt(n.x+nodeW+6,cy-1,"start","nlab",n.label)+txt(n.x+nodeW+6,cy+10,"start","nsub",n.sub); });
+  Object.values(N.srv).forEach(n=>{
     const sub=(n.inv?n.inv+" in":"")+(n.inv&&n.outv?" · ":"")+(n.outv?n.outv+" out":"");
     svg+=rect(n,"var(--accent)", n.label+(sub?" · "+sub:""));
-    if(multi){
-      svg+=txt(n.x+nodeW/2, n.y0-3, "middle", "plab", n.label, 'style="font-weight:600;fill:var(--accent)"');
-    } else if(hasIn && hasOut){
-      svg+=txt(n.x+nodeW/2, n.y0-6, "middle", "nlab", n.label, 'style="font-weight:600"')
-         +txt(n.x+nodeW/2, n.y0+n.h+12, "middle", "nsub", sub);
+    if(hasIn && hasOut || multi){
+      svg+=txt(n.x+nodeW/2, n.y0-(sub?14:4), "middle", "plab", n.label, 'style="font-weight:700;fill:var(--accent)"')+(sub?txt(n.x+nodeW/2, n.y0-3, "middle", "nsub", sub):"");
     } else {
       const hx = hasIn ? n.x+nodeW+6 : n.x-6, anc = hasIn ? "start" : "end", hcy=n.y0+n.h/2;
       svg+=txt(hx,hcy-1,anc,"nlab",n.label,'style="font-weight:600"')+txt(hx,hcy+10,anc,"nsub",sub);
     }
   });
-  const moreIp=(hasIn?din.moreIp:0)+(hasOut?dout.moreIp:0), morePort=(hasIn?din.morePort:0)+(hasOut?dout.morePort:0);
-  const note=(moreIp>0||morePort>0)?`<text x="${(W/2).toFixed(1)}" y="${H-2}" text-anchor="middle" class="nsub">mostrati i più attivi${moreIp>0?" · +"+moreIp+" IP":""}${morePort>0?" · +"+morePort+" porte":""}</text>`:"";
-  box.innerHTML=`<svg viewBox="0 0 ${W} ${H+(note?12:0)}" width="${W}" height="${H+(note?12:0)}">${svg}${note}</svg>`;
+  const sum=k=>(hasIn?din[k]:0)+(hasOut?dout[k]:0);
+  const moreIp=sum("moreIp"), morePort=sum("morePort"), moreSvc=sum("moreSvc");
+  const note=(moreIp>0||morePort>0||moreSvc>0)?`<text x="${(W/2).toFixed(1)}" y="${H-2}" text-anchor="middle" class="nsub">mostrati i più attivi${moreIp>0?" · +"+moreIp+" IP":""}${morePort>0?" · +"+morePort+" porte":""}${moreSvc>0?" · +"+moreSvc+" servizi":""}</text>`:"";
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H+(note?12:0)}" width="${W}" height="${H+(note?12:0)}">${svg}${note}</svg>`+svcPanel(entries, withInt);
+}
+
+// catalogo dei servizi pubblicati dai container (anche senza traffico in questo momento)
+function svcPanel(entries, withInt){
+  const BK={pub:["internet","var(--bad)"],ts:["tailscale","#58a6ff"],local:["localhost","#8b949e"],ip:["ip dedicato","var(--warn)"]};
+  const cards=entries.map(e=>{
+    const f=e.flows||{}, svcs=(f.svcs||[]).filter(s=>s.ports&&s.ports.length);
+    const live={}; (f.cin||[]).forEach(x=>{ if(x.int&&!withInt) return; live[x.svc]=(live[x.svc]||0)+x.n; });
+    if(!svcs.length) return "";
+    const rows=svcs.sort((a,b)=>(live[b.name]||0)-(live[a.name]||0)||a.name.localeCompare(b.name)).map(s=>{
+      const chips=s.ports.map(p=>{ const k=BK[p.bind]||BK.ip; return `<span class="svcp" style="border-color:${k[1]};color:${k[1]}" title="${k[0]} · porta host ${p.host} → container ${p.ctr}">${p.host}${p.host!==p.ctr?"→"+p.ctr:""}</span>`; }).join("");
+      const n=live[s.name]||0;
+      return `<div class="svcr"><span class="svcd" style="background:${hueCol(s.proj||s.name)}"></span><b>${escapeHtml(s.name)}</b><span class="svcj">${escapeHtml(s.proj||"")}</span><span class="svcps">${chips}</span><span class="svcn ${n?'on':''}">${n?n+" conn":"—"}</span></div>`;
+    }).join("");
+    return `<div class="svcc"><div class="svch">${escapeHtml(e.host)} <span>${svcs.length} servizi pubblicati</span></div>${rows}</div>`;
+  }).join("");
+  if(!cards) return "";
+  return `<div class="svcwrap"><div class="svct">Servizi esposti dai container <span>porte pubblicate · <i style="color:var(--bad)">■</i> internet <i style="color:#58a6ff">■</i> tailscale <i style="color:#8b949e">■</i> localhost · connessioni live dall'esterno</span></div><div class="svcgrid">${cards}</div></div>`;
 }
 
 function renderFlow(){
@@ -1930,7 +1975,7 @@ function renderFlow(){
   flowHosts=flowHosts.filter(h=>hosts.includes(h));
   if(!flowHosts.length) flowHosts=hosts.slice();
   tabsEl.innerHTML=hosts.map(h=>`<span class="tg ${flowHosts.includes(h)?'on':''}" data-flowhost="${escapeHtml(h)}">${escapeHtml(h)}</span>`).join("");
-  dirEl.innerHTML=[["in","● ingresso → server"],["out","server → uscita ━"]]
+  dirEl.innerHTML=[["in","▶ ingresso → server"],["out","server → uscita ▶"],["int","⇄ interni Docker/LAN"]]
     .map(([k,l])=>`<span class="tg ${flowDirs.includes(k)?'on':''}" data-flowdir="${k}">${l}</span>`).join("");
   const entries=flowHosts.map(h=>({host:h, flows:(LATEST[h]||{}).flows||{}}));
   drawSankey(document.getElementById("flowSnk"), entries, flowDirs);
@@ -3470,7 +3515,7 @@ document.addEventListener("click", e=>{
     else flowHosts=[...flowHosts,k];
     renderFlow(); }
   else if(t.dataset.flowdir){ const k=t.dataset.flowdir;
-    if(flowDirs.includes(k)){ if(flowDirs.length>1) flowDirs=flowDirs.filter(x=>x!==k); }  // resta ≥1
+    if(flowDirs.includes(k)){ if(k==="int"||flowDirs.filter(x=>x!=="int").length>1) flowDirs=flowDirs.filter(x=>x!==k); }  // resta ≥1 direzione
     else flowDirs=[...flowDirs,k];
     renderFlow(); }
   else if(t.dataset.scan){ openScan(t.dataset.scan); }

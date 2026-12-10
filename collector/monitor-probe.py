@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import time
 
-PROBE_VERSION = 8
+PROBE_VERSION = 9
 
 
 def run(cmd, timeout=10):
@@ -244,8 +244,135 @@ def flows(cap=40):
         items = sorted(d.items(), key=lambda kv: kv[1], reverse=True)[:cap]
         return [{"ip": ip, "port": port, "n": n} for (ip, port), n in items]
 
-    return {"in": top(inbound), "out": top(outbound),
-            "in_peers": len(inbound), "out_peers": len(outbound)}
+    res = {"in": top(inbound), "out": top(outbound),
+           "in_peers": len(inbound), "out_peers": len(outbound)}
+    try:
+        cf = container_flows()
+    except Exception:
+        cf = None
+    if cf:
+        res.update(cf)
+    return res
+
+
+def _ss_parse(out):
+    """ss -tan -> (porte in ascolto, [(ip locale, porta locale, ip remoto, porta remota)] ESTABLISHED)."""
+    listen, est = set(), []
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) < 5:
+            continue
+        lip, _, lport = f[3].rpartition(":")
+        pip, _, pport = f[4].rpartition(":")
+        lport, pport = to_int(lport), to_int(pport)
+        if lport is None:
+            continue
+        if f[0] == "LISTEN":
+            listen.add(lport)
+        elif f[0] == "ESTAB" and pport is not None:
+            est.append((lip.strip("[]"), lport, pip.strip("[]"), pport))
+    return listen, est
+
+
+_INTERNAL_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")
+
+
+def _internal_ip(ip):
+    """Indirizzi delle reti Docker/LAN (non internet, non Tailscale)."""
+    try:
+        import ipaddress
+        a = ipaddress.ip_address(ip.split("%")[0])
+        if a.version == 6 and a.ipv4_mapped:
+            a = a.ipv4_mapped
+        return any(a in ipaddress.ip_network(n) for n in _INTERNAL_NETS if ipaddress.ip_network(n).version == a.version)
+    except Exception:
+        return False
+
+
+def _bind_kind(hip):
+    if hip in ("", "0.0.0.0", "::"):
+        return "pub"
+    if hip.startswith("127.") or hip == "::1":
+        return "local"
+    if hip.startswith("100."):
+        return "ts"
+    return "ip"
+
+
+def container_flows(cap=60, budget=12.0):
+    """Connessioni dei container: il traffico pubblicato passa dal NAT di Docker e non e' visibile
+    con ss sull'host. Si legge ss nel namespace di rete di ogni container (nsenter, sola lettura).
+    'cin' = connessioni in ingresso a una porta del container (porta = quella pubblicata sull'host
+    se esiste), 'cout' = connessioni del container verso l'esterno; 'svcs' = porte pubblicate."""
+    nse = shutil.which("nsenter") or ("/usr/bin/nsenter" if os.path.exists("/usr/bin/nsenter") else None)
+    if not have("docker"):
+        return None
+    ids = [l for l in run(["docker", "ps", "-q"]).split() if l]
+    if not ids:
+        return {"cin": [], "cout": [], "cin_peers": 0, "cout_peers": 0, "svcs": []}
+    fmt = ('{{.Name}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}|'
+           '{{index .Config.Labels "com.docker.compose.project"}}|{{json .NetworkSettings.Ports}}')
+    out = run(["docker", "inspect", "-f", fmt] + ids, timeout=15)
+    try:
+        host_ns = os.readlink("/proc/1/ns/net")
+    except Exception:
+        host_ns = None
+    seen_ns, svcs = set(), []
+    inbound, outbound = {}, {}
+    t0 = time.time()
+    for line in out.splitlines():
+        parts = line.split("|", 4)
+        if len(parts) < 5:
+            continue
+        name, pid, mode, proj, pj = parts[0].lstrip("/"), to_int(parts[1]) or 0, parts[2], parts[3], parts[4]
+        try:
+            ports = json.loads(pj) or {}
+        except Exception:
+            ports = {}
+        pub, binds = {}, []
+        for cport, lst in ports.items():
+            cp = to_int(cport.split("/")[0])
+            if cp is None or not cport.endswith("/tcp"):
+                continue
+            for b in lst or []:
+                hp = to_int(b.get("HostPort"))
+                if hp is None:
+                    continue
+                k = _bind_kind(b.get("HostIp") or "")
+                pub.setdefault(cp, (hp, k))
+                if not any(x["host"] == hp for x in binds):
+                    binds.append({"host": hp, "ctr": cp, "bind": k})
+        svc = {"name": name, "proj": proj or None, "net": "host" if mode == "host" else "bridge",
+               "ports": sorted(binds, key=lambda x: x["host"])}
+        svcs.append(svc)
+        if not nse or pid <= 0 or mode == "host" or time.time() - t0 > budget:
+            continue
+        try:
+            ns = os.readlink("/proc/%d/ns/net" % pid)
+        except Exception:
+            continue
+        if ns == host_ns or ns in seen_ns:
+            continue
+        seen_ns.add(ns)
+        listen, est = _ss_parse(run([nse, "-t", str(pid), "-n", "ss", "-tan"], timeout=5))
+        for lip, lport, pip, pport in est:
+            if pip in ("127.0.0.1", "::1", "") or pip.startswith("127."):
+                continue
+            internal = 1 if _internal_ip(pip) else 0
+            if lport in listen:
+                hp = lport if internal else pub.get(lport, (lport, ""))[0]   # da internet: porta pubblicata sull'host
+                k = (pip, hp, name, internal)
+            else:
+                k = (pip, pport, name, internal)
+            d = inbound if lport in listen else outbound
+            d[k] = d.get(k, 0) + 1
+
+    def top(d):
+        items = sorted(d.items(), key=lambda kv: kv[1], reverse=True)[:cap]
+        return [{"ip": ip, "port": port, "svc": svc, "int": it, "n": n} for (ip, port, svc, it), n in items]
+
+    return {"cin": top(inbound), "cout": top(outbound),
+            "cin_peers": len(inbound), "cout_peers": len(outbound), "svcs": svcs}
 
 
 def docker_images_count():
