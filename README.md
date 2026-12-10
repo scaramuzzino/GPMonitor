@@ -29,6 +29,14 @@ auto-ban degli scanner.
 <sub>Anteprima dell'interfaccia (dati d'esempio). Card per host con anello CVE e throughput RX/TX,
 barra KPI di sicurezza, tabella SAI per server con drill-down e feed Security Changes.</sub>
 
+| | |
+|---|---|
+| ![Trasferimenti — nuovo invio](docs/screenshots/transfers-new.png) | ![Trasferimenti — dettaglio con destinatari e linea del tempo](docs/screenshots/transfers-detail.png) |
+| ![Trasferimenti — analisi](docs/screenshots/transfers-stats.png) | ![Trasferimenti — provider](docs/screenshots/transfers-providers.png) |
+| ![Login con MFA obbligatorio](docs/screenshots/login.png) | ![Gestione utenti](docs/screenshots/users.png) |
+
+<sub>Schermate reali dell'applicazione con dati d'esempio (nessun dato di produzione).</sub>
+
 ---
 
 ## Caratteristiche
@@ -60,6 +68,15 @@ barra KPI di sicurezza, tabella SAI per server con drill-down e feed Security Ch
   agenti (stabilità, aggiornamenti & automatismi, sicurezza, capacità & resa) più un coordinatore
   che scrive sintesi e azioni prioritarie. LLM opzionale (qualsiasi endpoint OpenAI-compatibile);
   senza LLM gli agenti usano regole deterministiche.
+- **Trasferimenti di file grandi**: icona sulla card del server di appoggio che apre un modale centrale con
+  drag & drop di file e cartelle (più file → un unico ZIP64 lato server), upload a pezzi riprendibile, provider
+  selezionabile (**MinIO/S3**, **Dropbox**, **TransferNow**), password, scadenza, limite di download,
+  **destinatari verificati** (sintassi + record MX) con **link personale via mail**, **permanenza** dopo la
+  scadenza con cancellazione automatica, storico con tempi, registro dei download (chi, quando, IP, byte) e
+  analisi con grafici. I link passano da un **portale pubblico separato** senza funzioni di amministrazione.
+- **Riavvio dalla card** (admin): pulsante ⏻ con modale a doppia conferma che mostra prima connessioni attive
+  (SSH evidenziate), container in esecuzione, uptime e operazioni in corso; la seconda conferma chiede il nome
+  del server e il codice MFA.
 - **Report & Avvisi via email**: report giornaliero HTML (tabelle, badge RAG, grafici a barre) e
   watchdog che avvisa su problemi gravi. Destinatario configurabile dalla dashboard.
 - **Auto-ban** degli scanner aggressivi (fail2ban) con whitelist blindata.
@@ -448,6 +465,15 @@ La config sta in `collector/.env` (copia da `.env.example`); la compose la legge
 | `MON_AI_LLM_KEY` | Chiave API opzionale (inviata come `Authorization: Bearer` e `X-API-Key`). |
 | `MON_AI_LLM_VERIFY_SSL` | `0` accetta certificati self-signed (default `1`). |
 | `MON_FLEET_RETENTION_DAYS` | Giorni di storico dei riepiloghi giornalieri e dei report (default 400). |
+| `MON_TX_HOST` | Nome dell'host sulla cui card compare l'icona Trasferimenti (vuoto = modulo nascosto). |
+| `MON_TX_PORTAL_URL` | URL pubblico del portale di download, es. `https://dl.example.com`. |
+| `MON_TX_TICKET_KEY` | Chiave (≥ 32 caratteri) per firmare i ticket di download; stessa per collector e portale. |
+| `MON_TX_RESERVE_GB` / `MON_TX_PURGE_DAYS` | Spazio libero minimo sul monitor (default 50) e permanenza di default dopo la scadenza (default 7). |
+| `MON_TX_MINIO_ENDPOINT` / `_BUCKET` / `_ACCESS_KEY` / `_SECRET_KEY` / `_REGION` | Provider MinIO/S3 (bucket privato, utente con policy limitata al bucket). |
+| `MON_TX_DROPBOX_APP_KEY` / `MON_TX_DROPBOX_REFRESH_TOKEN` | Provider Dropbox (app *App folder*, OAuth PKCE offline). |
+| `MON_TX_TRANSFERNOW_API_KEY` / `MON_TX_TRANSFERNOW_REGION` | Provider TransferNow (default `eu-west-1`). |
+| `MON_DL_BIND` / `MON_DL_TRUST_PROXY` | Ascolto del portale pubblico (default `127.0.0.1:8891`) e proxy fidato per `X-Forwarded-For`. |
+| `MON_SMTP_HOST` / `_PORT` / `_FROM` / `_USER` / `_PASSWORD` / `_INSECURE` | SMTP per le mail ai destinatari dei trasferimenti (465 = SSL). |
 | `MON_SSH_KEY`, `MON_ACTION_KEY`, `MON_DATA_DIR` | Percorsi chiave privata sonda, chiave del canale di controllo (whitelist) e dati nel container. |
 
 La lista host e le impostazioni sono modificabili **a caldo** dalla dashboard (⚙ Config), senza
@@ -462,6 +488,8 @@ riavviare.
 - **Nessuna dipendenza pip** (stdlib), nessun dato verso il cloud — salvo `vulners` (nmap) e il DB CVE di Trivy (SBOM/NIS2), usati solo su richiesta.
 - **Canale di controllo blindato**: le azioni (Docker/GitLab/Mail) passano da una chiave SSH a **comando forzato** con **whitelist** (nessuna shell, nessun `rm`/`mv`, nessun argomento libero), richiedono ruolo **admin** e sono **tracciate in audit**.
 - **Auth**: MFA TOTP obbligatorio, password pbkdf2-hmac-sha256 600k, sessioni lato server revocabili (12 h / 120 min), blocco a 5 tentativi, audit accessi.
+- **Portale download separato**: processo e container distinti dalla console, solo link con token; la console può restare su VPN/mTLS mentre il portale è pubblico.
+- **Azioni distruttive** (riavvio, cancellazione trasferimenti, utenti): modale centrale con conferma esplicita e codice MFA.
 - **Segreti** (chiave privata di monitoraggio, `data/`) esclusi dal versionamento via `.gitignore`.
 
 ---
@@ -648,6 +676,9 @@ poll 15s ─► metrics + poll_stats (48 h)
   ricalibrano sui soli punteggi disponibili (host nuovi).
 - **Resa**: `sottoutilizzato` (RAM < 30% e carico/core < 0,2), `sotto pressione` (RAM p95 ≥ 90% o
   carico/core p95 ≥ 1), altrimenti `bilanciato`.
+- **KPI depurati**: i fermi coperti da un evento del registro manutenzioni *pianificato* o *risolto* non
+  abbassano disponibilità e punteggi; sotto ogni valore resta il **valore grezzo** in piccolo. Un riavvio
+  approvato andato a buon fine viene annotato da solo come manutenzione (durata del riavvio + 5 minuti).
 - **Agenti**: stabilità, aggiornamenti & automatismi, sicurezza, capacità & resa. Ognuno riceve solo
   la propria sezione di KPI in JSON e risponde in JSON validato; il coordinatore unisce le analisi in
   titolo, sintesi, trend e massimo 6 azioni. All'LLM non arrivano log grezzi, segreti o IP.
@@ -694,11 +725,61 @@ server (`gpmon-action.py remediate <playbook> [unit]`).
   o già risolti; gli agenti li ricevono e il validatore scarta le loro azioni su quegli eventi, sugli
   host sconosciuti e i comandi non riconosciuti come sola lettura. Un evento nuovo non coperto resta
   visibile.
+- **Riavvio post-patch nella stessa notte**: se le patch lasciano un server con *riavvio richiesto* e il
+  playbook `reboot` è *automatico di notte*, il riavvio parte subito dopo, nella stessa finestra (un server
+  alla volta, il monitor per ultimo). Questi riavvii non contano nel limite di azioni per notte.
+- **Diagnosi notturna** (playbook `diagnose`, sola lettura): per i fermi e le anomalie non annotati e per le
+  azioni degli agenti senza playbook nel catalogo, il runner raccoglie le evidenze sul server (boot e
+  spegnimento pulito, kernel/disco, OOM, logind, rete/VPN, unit fallite, container fermi) e il collector
+  scrive un **referto** (causa, gravità, evidenze) nella tab Notturna e nel tab Server. Se la causa ha un
+  playbook nel catalogo lo mette *in attesa di approvazione*, altrimenti *da investigare*. Dalle evidenze
+  vengono tolti comandi sudo e valori di password/token; la stessa diagnosi gira al massimo una volta a
+  settimana e non conta nel limite di azioni.
 - **Chiave dedicata** `ssh/remediate_ed25519` (`MON_REMEDIATE_KEY`), sul server:
   `command="/usr/local/bin/gpmon-action.py --remediate-only",from="<IP collector>",no-pty,... <pubkey>`
   — accetta solo `remediate <playbook>`; mai ssh/tailscaled/docker/rete/firewall.
 - **API** (admin per le POST): `GET /api/remediation`, `POST /api/remediation/run|config|decide`,
   `POST /api/maintenance`, `POST /api/maintenance/delete`. Esiti anche nella mail del mattino.
+
+## Trasferimenti di file grandi
+
+Icona **Trasferimenti** sulla card dell'host indicato da `MON_TX_HOST` (di solito quello con più spazio):
+apre un modale centrale con le schede **Storico**, **Nuovo invio**, **Analisi** e **Provider**.
+
+```
+browser ──(pezzi da 16 MB, riprendibili)──► collector: appoggio temporaneo ──► [ZIP64] ──► provider
+                                                                                         │
+destinatario ──► portale pubblico /t/<token> ──(password, scadenza, limiti, log)──────────┘
+```
+
+| Provider | Dimensione massima | Dati nella flotta | Download registrati |
+|---|---|---|---|
+| MinIO / S3 (multipart SigV4) | limite del disco | sì | portale (byte, completamento, ripresa) |
+| Dropbox (upload session, app folder) | 350 GB | no | portale |
+| TransferNow (API v1, region UE) | 5 TB | no | portale + contatore del provider |
+
+- **Invio**: file singoli, più file o intere cartelle; con più file il collector crea un unico **ZIP64**
+  (oltre 4 GB) con i percorsi relativi. Upload a pezzi con ripresa dall'ultimo offset confermato,
+  avanzamento, velocità e tempo residuo; spazio di riserva sul monitor `MON_TX_RESERVE_GB`.
+- **Link**: scadenza 1–365 giorni, limite di download, password facoltativa (PBKDF2), proroga, revoca e
+  riattivazione, modifica di limiti e password. Il link reale del provider non esce mai: il portale lo
+  richiede al momento del download con un ticket firmato a breve scadenza.
+- **Destinatari**: controllo di sintassi e dominio (record MX/A) mentre si scrive; ogni destinatario riceve
+  via mail (`MON_SMTP_*`) un **link personale** e nel dettaglio si vede chi ha aperto, chi ha scaricato,
+  quante volte e da quale IP; reinvio e copia del link personale.
+- **Permanenza**: per ogni invio quanti giorni il file resta sul provider dopo la scadenza o la revoca
+  (0, 1, 3, 7, 14, 30, 60, 90; default `MON_TX_PURGE_DAYS`). La linea del tempo nel dettaglio mostra dove si
+  trova il file e la data di cancellazione automatica, registrata nell'audit.
+- **Analisi**: byte scaricati e volumi inviati al giorno, stato degli invii, velocità per provider,
+  imbuto destinatari (inviati → aperti → scaricati), IP e destinatari più attivi.
+- **Condivisione dei report AI**: il PDF di un report si invia con lo stesso flusso.
+- **Portale pubblico** (`portal.py`, container `gpmon-dl`, `MON_DL_BIND`): espone solo `/t/<token>` e
+  `/healthz`; nessuna API di amministrazione, rate limit per IP, CSP restrittiva, `noindex`, `no-store`.
+  Mettilo dietro un reverse proxy HTTPS su un sottodominio dedicato; la console resta su rete fidata.
+- **Permessi**: invio e gestione per admin e operatori con conferma MFA; cancellazione immediata solo admin;
+  ogni azione nel registro di audit.
+- **API** (autenticate): `GET /api/transfers`, `GET /api/transfers/detail?id=`, `GET /api/transfers/stats`,
+  `POST /api/transfers/init|chunk|complete|check-recipients|resend|revoke|reactivate|extend|limits|retention|retry|delete|share-report`.
 
 ## Report & Avvisi (email)
 
