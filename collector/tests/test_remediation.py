@@ -257,3 +257,21 @@ class RunnerDiagnoseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostPatchRebootTest(unittest.TestCase):
+    def test_reboot_after_patches_only_when_required(self):
+        done = [{"host": "a", "playbook": "security-patches", "status": "eseguita", "after": {"reboot_required": True}},
+                {"host": "a", "playbook": "apt-upgrade", "status": "eseguita", "after": {"reboot_required": True}},
+                {"host": "b", "playbook": "security-patches", "status": "eseguita", "after": {"reboot_required": False}},
+                {"host": "c", "playbook": "security-patches", "status": "fallita", "after": {"reboot_required": True}},
+                {"host": "d", "playbook": "apt-upgrade", "status": "nessun_effetto", "after": {"reboot_required": True}},
+                {"host": "e", "playbook": "security-patches", "status": "eseguita", "after": {"reboot_required": True}}]
+        out = R.post_patch_reboots(done, planned_reboot_hosts={"e"})
+        self.assertEqual([x["host"] for x in out], ["a", "d"])
+        self.assertTrue(all(x["playbook"] == "reboot" and x["risk"] == "high" for x in out))
+
+    def test_self_host_last(self):
+        out = R.post_patch_reboots([{"host": h, "playbook": "security-patches", "status": "eseguita",
+                                     "after": {"reboot_required": True}} for h in ("mon", "x", "y")])
+        self.assertEqual([x["host"] for x in R.exec_order(out, "mon")], ["x", "y", "mon"])

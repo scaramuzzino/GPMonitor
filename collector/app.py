@@ -2882,6 +2882,13 @@ class Handler(BaseHTTPRequestHandler):
             lim = (q.get("limit") or ["200"])[0]
             etype = (q.get("type") or ["all"])[0]
             self._json(200, _security_events(host, mins, lim, etype))
+        elif u.path == "/api/hosts/reboot-check":
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            host = (parse_qs(u.query).get("host") or [""])[0]
+            if host not in [n for n, _ in HOSTS]:
+                return self._json(404, {"error": "host inesistente"})
+            self._json(200, reboot_check(host))
         elif u.path == "/api/security/peers":
             q = parse_qs(u.query)
             host = (q.get("host") or [""])[0]
@@ -2920,6 +2927,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(code, obj)
 
         global HOSTS
+        if u.path == "/api/hosts/reboot":
+            b = self._read_json()
+            name = (b.get("host") or "").strip()
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            if not user["elevated"]:
+                return self._json(403, {"error": "conferma con il codice MFA", "elevate": True})
+            if name not in [n for n, _ in HOSTS]:
+                return self._json(404, {"error": "host inesistente"})
+            if (b.get("confirm") or "").strip() != name:
+                return self._json(400, {"error": "per confermare scrivi esattamente il nome del server"})
+            if _rem_state["running"] or _rem_lock.locked():
+                return self._json(409, {"error": "una remediation è in corso: riprova quando finisce"})
+            oid = rem_insert("manuale-%d" % int(time.time()),
+                             {"host": name, "playbook": "reboot", "arg": None, "risk": "high", "source": "manuale",
+                              "reason": "riavvio manuale da %s" % user["name"]}, "pianificata")
+            rem_set(oid, decided_by=user["name"], decided_ts=int(time.time()))
+            audit(user["name"], "host_reboot", name, self._ip(), True)
+            threading.Thread(target=_exec_now, args=(oid, user["name"]), daemon=True).start()
+            return self._json(200, {"started": True, "op": oid})
+
         if u.path == "/api/hosts":
             b = self._read_json()
             name = (b.get("name") or "").strip()
@@ -3676,19 +3704,52 @@ def _local_boot_id():
         return None
 
 
+_self_cache = {"bid": None, "host": None}
+
+
 def _self_host():
     """Server che ospita il monitor: MON_SELF_HOST o stesso boot_id del kernel del container."""
     if SELF_HOST:
         return SELF_HOST
     bid = _local_boot_id()
+    if bid and _self_cache["bid"] == bid:
+        return _self_cache["host"]
     for n, t in HOSTS:
         try:
             a = (run_remediation(t, "boot-status", timeout=30) or {}).get("after") or {}
         except Exception:
             continue
         if bid and a.get("boot_id") == bid:
+            _self_cache.update(bid=bid, host=n)
             return n
     return None
+
+
+def reboot_check(name):
+    """Cosa interrompe un riavvio manuale: connessioni attive, container, sessioni del monitor."""
+    d = _latest.get(name) or {}
+    sysh, fl = d.get("system") or {}, d.get("flows") or {}
+    conts = [c for c in (d.get("docker") or []) if not CI_CONTAINER_RE.match(c.get("name") or "")]
+    me = _self_host()
+    sess = []
+    if name == me:
+        now = int(time.time())
+        with db() as c:
+            sess = [{"user": r["username"], "ip": r["ip"], "last_seen": r["last_seen"]} for r in c.execute(
+                "SELECT username,ip,last_seen FROM sessions WHERE expires>? AND last_seen>? ORDER BY last_seen DESC",
+                (now, now - SESSION_IDLE))]
+    with db() as c:
+        busy = [dict(r) for r in c.execute(
+            "SELECT id,playbook,status FROM remediation_ops WHERE host=? AND status IN ('in_corso','pianificata')",
+            (name,))]
+    fin = fl.get("in") or []
+    return {"host": name, "online": bool(d) and not d.get("error"), "ts": d.get("ts"),
+            "uptime_s": sysh.get("uptime_s"), "reboot_required": sysh.get("reboot_required"),
+            "reboot_pkgs": sysh.get("reboot_pkgs") or [], "estab": (d.get("conns") or {}).get("estab"),
+            "ssh_in": [x for x in fin if x.get("port") == 22], "in": fin[:15], "out": (fl.get("out") or [])[:10],
+            "containers": sorted(c.get("name") for c in conts if c.get("state") == "running"),
+            "self_host": name == me, "monitor_sessions": sess, "busy_ops": busy,
+            "rem_running": bool(_rem_state.get("running")), "rem_current": _rem_state.get("current")}
 
 
 def _exec_op(oid, x, actor):
@@ -3705,6 +3766,15 @@ def _exec_op(oid, x, actor):
     except Exception as e:
         res = {"ok": False, "error": str(e)[:300]}
     return _finish_op(oid, x, res, t0, actor)
+
+
+def _op_after(oid):
+    try:
+        with db() as c:
+            r = c.execute("SELECT result_json FROM remediation_ops WHERE id=?", (oid,)).fetchone()
+        return (json.loads(r["result_json"] or "{}") or {}).get("after") or {}
+    except Exception:
+        return {}
 
 
 def _finish_op(oid, x, res, t0, actor):
@@ -3739,6 +3809,8 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
     if not dry:  # resta nel kv se il monitor si riavvia a metà: rem_resume riprende la sequenza
         set_setting("rem_seq", json.dumps({"run_id": run_id, "trigger": trigger, "dry": False}))
     try:
+        if trigger == "notturna" and not dry:
+            set_setting("rem_last_night", local_day())
         rollup_all()
         k = compute_fleet_kpis()
         now = int(time.time())
@@ -3763,29 +3835,49 @@ def night_run(trigger="notturna", dry=None, approved_only=False):
             me = _self_host()
             rank = {id(x): i for i, x in enumerate(remediation.exec_order([x for x, _ in todo], me))}
             todo.sort(key=lambda t: rank[id(t[0])])
-        n_exec, halted = 0, None
-        for x, oid in todo:
-            is_appr = oid is not None
-            if not cfg["enabled"] or (not is_appr and not cfg["auto_low"]):
-                if not is_appr:
-                    rem_insert(run_id, x, "saltata", "automatismo disattivato in Config")
-                continue
-            ro = x["playbook"] == "diagnose"  # sola lettura: fuori dal limite e dallo stop-al-primo-errore
-            if (not ro and (halted or n_exec >= int(cfg["max_actions"]))) or dry:
-                why = ("simulazione" if dry else "sequenza fermata dopo l'errore su %s" % halted if halted
-                       else "limite di %s azioni per notte" % cfg["max_actions"])
-                if not is_appr:
-                    rem_insert(run_id, x, "simulata" if dry else "saltata", why)
-                continue
-            if is_appr:
-                rem_set(oid, run_id=run_id)
-            else:
-                oid = rem_insert(run_id, x, "pianificata")
-            st = _exec_op(oid, x, "notturna" if trigger == "notturna" else "remediation")
-            if not ro:
-                n_exec += 1
-                if st == "fallita":
-                    halted = x["host"]
+        n_exec, halted, done = 0, None, []
+        actor = "notturna" if trigger == "notturna" else "remediation"
+
+        def run_items(items, post=False):
+            nonlocal n_exec, halted
+            for x, oid in items:
+                is_appr = oid is not None
+                if not cfg["enabled"] or (not is_appr and not post and not cfg["auto_low"]):
+                    if not is_appr:
+                        rem_insert(run_id, x, "saltata", "automatismo disattivato in Config")
+                    continue
+                ro = x["playbook"] == "diagnose"  # sola lettura: fuori dal limite e dallo stop-al-primo-errore
+                over = n_exec >= int(cfg["max_actions"]) and not post  # riavvii post-patch: fuori dal limite
+                if (not ro and (halted or over)) or dry:
+                    why = ("simulazione" if dry else "sequenza fermata dopo l'errore su %s" % halted if halted
+                           else "limite di %s azioni per notte" % cfg["max_actions"])
+                    if not is_appr:
+                        rem_insert(run_id, x, "simulata" if dry else "saltata", why)
+                    continue
+                if is_appr:
+                    rem_set(oid, run_id=run_id)
+                else:
+                    oid = rem_insert(run_id, x, "pianificata")
+                st = _exec_op(oid, x, actor)
+                if x["playbook"] in remediation.PATCH_PBS:
+                    done.append({"host": x["host"], "playbook": x["playbook"], "status": st, "after": _op_after(oid)})
+                if not ro:
+                    n_exec += 1
+                    if st == "fallita":
+                        halted = x["host"]
+
+        run_items([t for t in todo if t[0]["playbook"] != "reboot"])
+        reboots = [t for t in todo if t[0]["playbook"] == "reboot"]
+        post = [] if dry else [(x, None) for x in remediation.post_patch_reboots(
+            done, {t[0]["host"] for t in reboots}) if gate_of(x) == "auto"]
+        if reboots or post:  # tutti i riavvii insieme, il server del monitor per ultimo
+            me = _self_host()
+            allr = reboots + post
+            rank = {id(x): i for i, x in enumerate(remediation.exec_order([x for x, _ in allr], me))}
+            allr.sort(key=lambda t: rank[id(t[0])])
+            pids = {id(x) for x, _ in post}
+            for t in allr:
+                run_items([t], post=id(t[0]) in pids)
         if n_exec and not dry:
             time.sleep(45)  # la sonda rilegge lo stato aggiornato
             k = compute_fleet_kpis()

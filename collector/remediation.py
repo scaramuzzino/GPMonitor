@@ -77,6 +77,23 @@ def exec_order(items, self_host=None):
     return sorted(items, key=k)
 
 
+PATCH_PBS = ("security-patches", "apt-upgrade")
+
+
+def post_patch_reboots(done, planned_reboot_hosts=()):
+    """Server lasciati con 'riavvio richiesto' dalle patch appena installate nella stessa sequenza:
+    candidati al riavvio subito dopo, cosi' non resta un riavvio pendente di giorno.
+    done: [{"host","playbook","status","after"}]."""
+    skip, out = set(planned_reboot_hosts), []
+    for d in done:
+        h = d.get("host")
+        if d.get("playbook") in PATCH_PBS and d.get("status") in ("eseguita", "nessun_effetto") \
+                and (d.get("after") or {}).get("reboot_required") and h not in skip:
+            skip.add(h)
+            out.append(_cand(h, "reboot", "riavvio richiesto dalle patch appena installate"))
+    return out
+
+
 def resume_continue(seq, resumed_statuses, n_approved):
     """Dopo un riavvio del monitor a metà sequenza: riprendere gli approvati rimasti?
     Solo se una sequenza reale era in corso, nessuna operazione ripresa è fallita

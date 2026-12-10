@@ -313,6 +313,7 @@
   #dlgOvl{z-index:200;align-items:center} #dlgOvl .modal{margin-top:0;width:min(520px,92vw)}
   #dlgOvl .dlgmsg{white-space:pre-wrap;line-height:1.5;color:#c9d1d9;font-size:13.5px}
   #dlgOvl .dlgmsg b{color:var(--fg)} #dlgOvl input{width:100%;margin-top:12px;box-sizing:border-box}
+  .card-actions .iconbtn.reboot{color:#f0883e;font-size:15px} .card-actions .iconbtn.reboot:hover{border-color:#f85149;color:#f85149}
   #dlgOvl .dlgbtns{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
   #dlgOvl.danger .modal{border-color:#f8514999;box-shadow:0 12px 40px rgba(248,81,73,.25)}
   #dlgOvl.danger #dlgOk{background:#da3633;border-color:#f85149;color:#fff}
@@ -1830,6 +1831,49 @@ function enhPill(name){
 const SCAN_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" aria-label="Status">
   <path d="M12 2.5l7 2.6v5.4c0 4.6-3 8.3-7 9.5-4-1.2-7-4.9-7-9.5V5.1z" fill="none" stroke="#58a6ff" stroke-width="1.7" stroke-linejoin="round"/>
   <path d="M8.7 12l2.3 2.3 4.3-4.5" fill="none" stroke="#58a6ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+function rebootBtn(name){
+  if(!ME||ME.role!=="admin") return "";
+  return `<span class="iconbtn reboot" data-reboot="${escapeHtml(name)}" title="Riavvia il server (doppia conferma + MFA)">⏻</span>`;
+}
+function rbAgo(ts){ if(!ts) return "—"; const s=Math.max(0,Math.round(Date.now()/1000-ts));
+  return s<90?s+" s fa":s<5400?Math.round(s/60)+" min fa":Math.round(s/3600)+" h fa"; }
+function rbUptime(s){ if(s==null) return "—"; const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+  return (d?d+" g ":"")+(h?h+" h ":"")+m+" min"; }
+async function openReboot(name){
+  let c;
+  try{ const r=await fetch("/api/hosts/reboot-check?host="+encodeURIComponent(name));
+    c=await r.json(); if(!r.ok) throw new Error(c.error||r.status); }
+  catch(e){ return uiAlert("Impossibile leggere lo stato di "+name+": "+e.message,{title:"Riavvio"}); }
+  const h=escapeHtml(name), row=(a,b)=>`<div style="display:flex;gap:10px;justify-content:space-between"><span>${a}</span><b>${b}</b></div>`;
+  const fl=(L,dir)=>L.length?L.map(x=>`<div style="font-family:var(--mono,monospace);font-size:12px">${dir==="in"?escapeHtml(x.ip)+" → :"+x.port:":"+x.port+" → "+escapeHtml(x.ip)} · ${x.n} conn.${x.port===22&&dir==="in"?' <b style="color:var(--warn)">SSH</b>':''}</div>`).join(""):'<div style="opacity:.6">nessuna</div>';
+  const warn=[];
+  if(!c.online) warn.push("il monitor non riceve dati dal server: il riavvio potrebbe non partire");
+  if(c.ssh_in.length) warn.push(c.ssh_in.reduce((a,x)=>a+x.n,0)+" sessioni SSH attive verranno chiuse");
+  if(c.self_host) warn.push("è il server che ospita GPMonitor: la dashboard resta giù qualche minuto"+(c.monitor_sessions.length?" ("+c.monitor_sessions.length+" sessioni utente attive)":""));
+  if(c.rem_running) warn.push("remediation in corso"+(c.rem_current?": "+escapeHtml(c.rem_current):"")+" — il riavvio sarà rifiutato");
+  if(c.busy_ops.length) warn.push("operazioni pianificate/in corso su questo server: "+c.busy_ops.map(o=>escapeHtml(o.playbook)).join(", "));
+  if(c.uptime_s!=null&&c.uptime_s<600) warn.push("acceso da meno di 10 minuti: il server rifiuterà il riavvio");
+  const html=`<div style="white-space:normal">`
+    +`<div style="font-size:16px;margin-bottom:8px">Riavviare <b style="font-size:18px">${h}</b>?</div>`
+    +(warn.length?`<div style="border:1px solid #f8514966;background:rgba(248,81,73,.08);border-radius:8px;padding:8px 10px;margin-bottom:10px">${warn.map(w=>"⚠ "+w).join("<br>")}</div>`:"")
+    +row("Dati del monitor",rbAgo(c.ts))+row("Acceso da",rbUptime(c.uptime_s))
+    +row("Riavvio richiesto",c.reboot_required?"sì"+(c.reboot_pkgs.length?" ("+escapeHtml(c.reboot_pkgs.join(", "))+")":""):"no")
+    +row("Connessioni stabilite",c.estab??"—")+row("Container in esecuzione",c.containers.length)
+    +`<div style="max-height:34vh;overflow:auto;margin-top:8px">`
+    +`<div style="margin-top:6px;color:var(--fg)">Connessioni in ingresso</div>${fl(c.in,"in")}`
+    +`<div style="margin-top:6px;color:var(--fg)">Connessioni in uscita</div>${fl(c.out,"out")}`
+    +(c.monitor_sessions.length?`<div style="margin-top:6px;color:var(--fg)">Sessioni GPMonitor</div>`+c.monitor_sessions.map(s=>`<div style="font-size:12px">${escapeHtml(s.user)} · ${escapeHtml(s.ip||"")} · ${rbAgo(s.last_seen)}</div>`).join(""):"")
+    +(c.containers.length?`<div style="margin-top:6px;color:var(--fg)">Container</div><div style="font-size:12px">${c.containers.map(escapeHtml).join(", ")}</div>`:"")
+    +`</div><div style="margin-top:10px;opacity:.8">Il server si riavvia tra 15 s. GPMonitor attende che torni su con i container (max 20 min), annota la manutenzione e registra l'esito in Notturna.</div></div>`;
+  if(!await uiConfirm("",{title:"⏻ Riavvio del server · 1/2",danger:true,ok:"Continua",html})) return;
+  const v=await uiPrompt("Seconda conferma: scrivi il nome del server da riavviare.","",{title:"⏻ Riavvio "+name+" · 2/2",danger:true,ok:"Riavvia ora",
+    html:`Seconda conferma: scrivi <b style="font-size:16px">${h}</b> per riavviarlo adesso.`});
+  if(v==null) return;
+  if(v.trim()!==name) return uiAlert("Il nome non corrisponde: riavvio annullato.",{title:"Riavvio annullato"});
+  const res=await uapiElev("/api/hosts/reboot",{host:name,confirm:v.trim()});
+  if(!res.ok) return uiAlert((res.j&&res.j.error)||"errore "+res.status,{title:"Riavvio non avviato",danger:true});
+  uiAlert(name+" si riavvia tra 15 secondi. Segui l'esito nella tab Notturna dell'Analisi AI.",{title:"Riavvio avviato"});
+}
 function scanBtn(name){
   return `<span class="iconbtn scan" data-scan="${escapeHtml(name)}"
     title="Status & scansione nmap di ${escapeHtml(name)} (porte, servizi, OS, CVE)">${SCAN_ICON}</span>`;
@@ -2281,7 +2325,7 @@ function hostCard(name, d){
       <h2>${providerBadge(name)}<span class="dot bad"></span>${name}</h2>
       ${DESCR[name]?`<div class="host-descr" title="${escapeHtml(DESCR[name])}">${escapeHtml(DESCR[name])}</div>`:''}
       <div class="host-sub"><span class="hostphys">${d&&d.host?escapeHtml(d.host):"—"}</span> ${saiPill(name)}</div>
-      <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}</div>
+      <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}${rebootBtn(name)}</div>
       <div class="err">⚠ ${d?escapeHtml(d.error||"errore"):"nessun dato"}</div></div>`;
   }
   const stale = (Math.floor(Date.now()/1000)-d.ts) > 90;
@@ -2298,7 +2342,7 @@ function hostCard(name, d){
     <h2>${providerBadge(name)}<span class="dot ${stale?'stale':'ok'}"></span>${name}</h2>
     ${DESCR[name]?`<div class="host-descr" title="${escapeHtml(DESCR[name])}">${escapeHtml(DESCR[name])}</div>`:''}
     <div class="host-sub"><span class="hostphys">${escapeHtml(d.host||"")}</span> · ${ago(d.ts)}${stale?' · dati vecchi':''} ${saiPill(name)}</div>
-    <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}</div>
+    <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}${rebootBtn(name)}</div>
     <div class="grid2">
       <div class="metric"><div class="label">RAM</div>
         <div class="val">${pct(rp)} <small>${hbytes(ram.used)} / ${hbytes(ram.total)}</small></div>
@@ -2915,7 +2959,7 @@ async function refresh(){
 
 // ------------------------------------------------------------ eventi
 document.addEventListener("click", e=>{
-  const t=e.target.closest("[data-win],[data-cont],[data-csort],[data-dockhead],[data-dockdash],[data-dtab],[data-enh],[data-add],[data-del],[data-uappr],[data-urej],[data-udel],[data-urole],[data-upw],[data-upwsave],[data-upwcancel],[data-flowhost],[data-flowdir],[data-scan],[data-rescan],[data-remview],[data-pexp],[data-copy],[data-copycmd],[data-sechost],[data-saihost],[data-secfilter],[data-secwin],[data-secx],[data-kpi],[data-gldash],[data-gltab],[data-glx],[data-hdescr],[data-hprov],[data-maildash],[data-mailx],[data-k8sinfo],[data-projtab],[data-projx],[data-bkmode],[data-bkhost],[data-bkall],[data-bkhist],[data-bkcancel],[data-bkdel]");
+  const t=e.target.closest("[data-win],[data-cont],[data-csort],[data-dockhead],[data-dockdash],[data-dtab],[data-enh],[data-add],[data-del],[data-uappr],[data-urej],[data-udel],[data-urole],[data-upw],[data-upwsave],[data-upwcancel],[data-flowhost],[data-flowdir],[data-scan],[data-rescan],[data-remview],[data-pexp],[data-copy],[data-copycmd],[data-sechost],[data-saihost],[data-secfilter],[data-secwin],[data-secx],[data-kpi],[data-gldash],[data-gltab],[data-glx],[data-hdescr],[data-hprov],[data-maildash],[data-mailx],[data-k8sinfo],[data-projtab],[data-projx],[data-bkmode],[data-bkhost],[data-bkall],[data-bkhist],[data-bkcancel],[data-bkdel],[data-reboot]");
   if(!t) return;
   if(t.dataset.bkmode){ bkMode=t.dataset.bkmode; renderBkModes(); return; }
   if(t.dataset.bkhost){ const h=t.dataset.bkhost;
@@ -2961,6 +3005,7 @@ document.addEventListener("click", e=>{
     else flowDirs=[...flowDirs,k];
     renderFlow(); }
   else if(t.dataset.scan){ openScan(t.dataset.scan); }
+  else if(t.dataset.reboot){ openReboot(t.dataset.reboot); }
   else if(t.dataset.rescan){ rescan(); }
   else if(t.dataset.remview){ scanView=t.dataset.remview; if(scanData) renderScan(scanData); }
   else if(t.dataset.pexp){ const p=+t.dataset.pexp;
@@ -3170,7 +3215,7 @@ async function uapi(path, body){
 async function uapiElev(path, body){
   let res=await uapi(path, body);
   if(res.status===403 && res.j.elevate){
-    const code=await uiPrompt("Le modifiche agli utenti richiedono il codice a 6 cifre della tua app MFA. La conferma vale 10 minuti.","",{title:"🔐 Conferma MFA",ok:"Conferma"});
+    const code=await uiPrompt("Questa operazione richiede il codice a 6 cifre della tua app MFA. La conferma vale 10 minuti.","",{title:"🔐 Conferma MFA",ok:"Conferma"});
     if(code==null) return {ok:false,j:{error:"annullato"}};
     const e=await uapi("/api/auth/elevate",{code:code.replace(/\D/g,"")});
     if(!e.ok) return e;
