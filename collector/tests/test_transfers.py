@@ -370,3 +370,186 @@ class FlowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import authx  # noqa: E402
+import base64  # noqa: E402
+import hashlib  # noqa: E402
+import portal_users  # noqa: E402
+
+SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+
+
+def fake_pub():
+    der = SPKI_PREFIX + b"\x04" + os.urandom(64)
+    return base64.b64encode(der).decode(), hashlib.sha256(der).hexdigest()
+
+
+def e2e_header(fps, size):
+    b = lambda n: base64.b64encode(os.urandom(n)).decode()  # noqa: E731
+    return {"v": 1, "alg": "ECDH-P256+HKDF-SHA256+AES-256-GCM", "cs": transfers.E2E_CT_CHUNK, "size": size,
+            "prefix": b(8), "keys": [{"fp": fp, "epk": b(65), "salt": b(16), "iv": b(12), "wk": b(48)} for fp in fps]}
+
+
+class DlUsersTest(unittest.TestCase):
+    ADMIN = {"name": "admin", "role": "admin", "elevated": True}
+
+    @classmethod
+    def setUpClass(cls):
+        app.init_db()
+        cls.fake = FakeProvider()
+        app.TX_PROV = {"fake": cls.fake}
+        portal.PROV = {"minio": cls.fake, "fake": cls.fake}
+        portal.DB_PATH = app.DB_PATH
+        app.TX_RESERVE = 0
+        portal_users.RESERVE = 0
+        app.TX_PORTAL = "https://dl.test"
+        srv = portal.ThreadingHTTPServer(("127.0.0.1", 0), portal.H)
+        cls.port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def req(self, method, path, data=None, headers=None, cookie=None, js=None):
+        h = dict(headers or {})
+        if cookie:
+            h["Cookie"] = cookie
+        if js is not None:
+            data, h["Content-Type"], h["X-DL"] = json.dumps(js).encode(), "application/json", h.get("X-DL", "1")
+        if isinstance(data, dict):
+            data = urllib.parse.urlencode(data).encode()
+        r = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), data=data, method=method, headers=h)
+
+        class NoRedir(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        try:
+            x = urllib.request.build_opener(NoRedir).open(r, timeout=5)
+            return x.status, x.headers, x.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def invite(self, email, quota=1):
+        code, r = app.dl_action("invite", {"email": email, "quota_gb": quota}, self.ADMIN, "1.2.3.4")
+        self.assertEqual(code, 200, r)
+        self.assertFalse(r["mailed"])          # SMTP non configurato nei test: il link si copia a mano
+        return r["link"].rsplit("/", 1)[1]
+
+    def activate(self, email, pw="Una-Password-Lunga-42"):
+        tok = self.invite(email)
+        code, _, body = self.req("GET", "/invito/" + tok)
+        self.assertEqual(code, 200)
+        self.assertIn(b"<svg", body)
+        with sqlite3_conn() as c:
+            sec = c.execute("SELECT totp_secret FROM dl_users WHERE email=?", (email,)).fetchone()[0]
+        code, _, body = self.req("POST", "/invito/" + tok, {"pw": pw, "pw2": pw, "code": "000000"})
+        self.assertIn("Codice non valido".lower(), body.decode().lower())
+        code, h, body = self.req("POST", "/invito/" + tok, {"pw": pw, "pw2": pw, "name": "Mario",
+                                                            "code": authx.hotp(sec, int(authx.time.time() // 30))})
+        self.assertEqual((code, h["Location"]), (303, "/area"), body.decode()[-300:])
+        ck = h["Set-Cookie"]
+        self.assertIn("HttpOnly", ck)
+        self.assertIn("SameSite=Strict", ck)
+        self.assertEqual(self.req("GET", "/invito/" + tok)[0], 410)     # invito monouso
+        return ck.split(";")[0], sec
+
+    def add_key(self, ck):
+        pub, fp = fake_pub()
+        code, _, b = self.req("POST", "/api/u/keys", cookie=ck, js={"pub": pub, "fp": fp, "label": "iPhone"})
+        self.assertEqual(code, 200, b)
+        return fp
+
+    def test_invite_login_keys_quota_e2e(self):
+        ck, sec = self.activate("mario@example.com")
+        code, _, b = self.req("GET", "/api/u/me", cookie=ck)
+        me = json.loads(b)
+        self.assertEqual((code, me["email"], me["quota"], me["used"]), (200, "mario@example.com", 1024 ** 3, 0))
+        self.assertEqual(self.req("GET", "/api/u/me")[0], 401)
+        # CSRF: senza intestazione X-DL o da altra origine -> 403
+        self.assertEqual(self.req("POST", "/api/u/keys", cookie=ck, js={}, headers={"X-DL": "0"})[0], 403)
+        self.assertEqual(self.req("POST", "/api/u/keys", cookie=ck, js={}, headers={"Origin": "https://evil.test"})[0], 403)
+        pub, fp = fake_pub()
+        self.assertEqual(self.req("POST", "/api/u/keys", cookie=ck, js={"pub": pub, "fp": "0" * 64})[0], 400)
+        self.assertEqual(self.req("POST", "/api/u/keys", cookie=ck, js={"pub": "AAAA", "fp": fp})[0], 400)
+        fp_m = self.add_key(ck)
+        ck2, _ = self.activate("laura@example.com")
+        fp_l = self.add_key(ck2)
+        code, _, b = self.req("POST", "/api/u/lookup", cookie=ck, js={"recipients": "laura@example.com, x@example.com"})
+        res = json.loads(b)["results"]
+        self.assertEqual([r["keys"][0]["fp"] if r["keys"] else None for r in res], [fp_l, None])
+        # quota
+        code, _, b = self.req("POST", "/api/u/tx/init", cookie=ck, js={"name": "big.bin", "size": 2 * 1024 ** 3})
+        self.assertEqual(code, 413, b)
+        # e2e: chiave estranea / destinatario senza chiave -> rifiutato
+        size = 5000
+        ct = transfers.e2e_ct_size(size)
+        bad = self.req("POST", "/api/u/tx/init", cookie=ck, js={"name": "s.pdf", "size": ct, "recipients": "laura@example.com",
+                                                                  "e2e": e2e_header([fake_pub()[1]], size)})
+        self.assertEqual(bad[0], 400)
+        self.assertEqual(self.req("POST", "/api/u/tx/init", cookie=ck, js={"name": "s.pdf", "size": ct + 1,
+                         "recipients": "laura@example.com", "e2e": e2e_header([fp_l], size)})[0], 400)
+        code, _, b = self.req("POST", "/api/u/tx/init", cookie=ck, js={"name": "s.pdf", "size": ct, "recipients": "laura@example.com",
+                                                                      "e2e": e2e_header([fp_l], size), "expires_days": 3})
+        self.assertEqual(code, 200, b)
+        tid = json.loads(b)["id"]
+        data = os.urandom(ct)
+        self.assertEqual(self.req("POST", "/api/u/tx/chunk?id=%s&off=0" % tid, data=data, cookie=ck,
+                                  headers={"X-DL": "1"})[0], 200)
+        self.assertEqual(self.req("POST", "/api/u/tx/chunk?id=%s&off=0" % tid, data=data, cookie=ck2,
+                                  headers={"X-DL": "1"})[0], 409)          # non e' suo
+        self.assertEqual(self.req("POST", "/api/u/tx/complete", cookie=ck, js={"id": tid})[0], 200)
+        self.assertEqual(app.tx_get(tid)["status"], "in_coda")
+        app.tx_queue()
+        for _ in range(50):
+            if app.tx_get(tid)["status"] == "attivo":
+                break
+            time.sleep(0.05)
+        t = app.tx_get(tid)
+        self.assertEqual((t["status"], t["owner_dl"] is not None, t["created_by"]), ("attivo", True, "dl:mario@example.com"))
+        me = json.loads(self.req("GET", "/api/u/me", cookie=ck)[2])
+        self.assertEqual(me["used"], ct)
+        # il destinatario lo vede tra i ricevuti, con il link personale cifrato
+        recv = json.loads(self.req("GET", "/api/u/transfers", cookie=ck2)[2])["received"]
+        self.assertEqual([r["id"] for r in recv], [tid])
+        self.assertTrue(recv[0]["e2e"])
+        code, h, body = self.req("GET", recv[0]["link"])
+        self.assertEqual(code, 200)
+        self.assertIn(b"data-header=", body)
+        self.assertIn("script-src 'self'", h["Content-Security-Policy"])
+        code, h, _ = self.req("POST", recv[0]["link"], {"pw": ""})
+        self.assertEqual(code, 303)
+        code, _, got = self.req("GET", h["Location"])
+        self.assertEqual((code, got), (200, data))                         # il portale serve solo ciphertext
+        self.assertEqual(self.req("GET", "/s/e2e.js")[0], 200)
+        # admin: verifica chiave, sospensione chiude le sessioni
+        uid = [u for u in app.dl_users_state()["users"] if u["email"] == "laura@example.com"][0]["id"]
+        self.assertEqual(app.dl_action("verify-key", {"id": uid, "fp": fp_l}, self.ADMIN, "x")[0], 200)
+        self.assertEqual(app.dl_action("suspend", {"id": uid}, self.ADMIN, "x")[0], 200)
+        self.assertEqual(self.req("GET", "/api/u/me", cookie=ck2)[0], 401)
+        mid = [u for u in app.dl_users_state()["users"] if u["email"] == "mario@example.com"][0]["id"]
+        self.assertEqual(app.dl_action("delete", {"id": mid}, self.ADMIN, "x")[0], 409)   # ha invii presenti
+        self.assertTrue(fp_m)
+
+    def test_login_mfa_lockout_and_admin_e2e_check(self):
+        ck, sec = self.activate("anna@example.com", "Altra-Password-Lunga-7")
+        self.req("POST", "/esci", cookie=ck)
+        self.assertEqual(self.req("GET", "/api/u/me", cookie=ck)[0], 401)
+        ok = {"email": "anna@example.com", "pw": "Altra-Password-Lunga-7"}
+        # stesso codice gia' usato all'attivazione: rifiutato (anti-replay)
+        code, _, _ = self.req("POST", "/accedi", dict(ok, code=authx.hotp(sec, int(authx.time.time() // 30))))
+        self.assertEqual(code, 401)
+        code, h, _ = self.req("POST", "/accedi", dict(ok, code=authx.hotp(sec, int(authx.time.time() // 30) + 1)))
+        self.assertEqual(code, 303)
+        for _ in range(5):
+            self.req("POST", "/accedi", dict(ok, pw="sbagliata", code="123456"))
+        code, _, body = self.req("POST", "/accedi", dict(ok, code=authx.hotp(sec, int(authx.time.time() // 30) + 1)))
+        self.assertEqual(code, 401)
+        self.assertIn("bloccato", body.decode())
+        # invio cifrato dall'admin: destinatario non registrato -> rifiutato
+        size = 100
+        code, r = app.tx_create({"provider": "fake", "name": "a.bin", "size": transfers.e2e_ct_size(size),
+                                 "recipients": "nessuno@example.com", "e2e": e2e_header([fake_pub()[1]], size)}, "admin")
+        self.assertEqual(code, 400, r)
+
+
+def sqlite3_conn():
+    import sqlite3
+    return sqlite3.connect(app.DB_PATH)

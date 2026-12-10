@@ -472,6 +472,7 @@ La config sta in `collector/.env` (copia da `.env.example`); la compose la legge
 | `MON_TX_MINIO_ENDPOINT` / `_BUCKET` / `_ACCESS_KEY` / `_SECRET_KEY` / `_REGION` | Provider MinIO/S3 (bucket privato, utente con policy limitata al bucket). |
 | `MON_TX_DROPBOX_APP_KEY` / `MON_TX_DROPBOX_REFRESH_TOKEN` | Provider Dropbox (app *App folder*, OAuth PKCE offline). |
 | `MON_TX_TRANSFERNOW_API_KEY` / `MON_TX_TRANSFERNOW_REGION` | Provider TransferNow (default `eu-west-1`). |
+| `MON_DL_QUOTA_GB` | Quota di spazio predefinita per gli utenti del portale invitati (default 50 GB, modificabile per utente). |
 | `MON_DL_BIND` / `MON_DL_TRUST_PROXY` | Ascolto del portale pubblico (default `127.0.0.1:8891`) e proxy fidato per `X-Forwarded-For`. |
 | `MON_SMTP_HOST` / `_PORT` / `_FROM` / `_USER` / `_PASSWORD` / `_INSECURE` | SMTP per le mail ai destinatari dei trasferimenti (465 = SSL). |
 | `MON_SSH_KEY`, `MON_ACTION_KEY`, `MON_DATA_DIR` | Percorsi chiave privata sonda, chiave del canale di controllo (whitelist) e dati nel container. |
@@ -780,6 +781,29 @@ destinatario ──► portale pubblico /t/<token> ──(password, scadenza, li
   ogni azione nel registro di audit.
 - **API** (autenticate): `GET /api/transfers`, `GET /api/transfers/detail?id=`, `GET /api/transfers/stats`,
   `POST /api/transfers/init|chunk|complete|check-recipients|resend|revoke|reactivate|extend|limits|retention|retry|delete|share-report`.
+
+## Utenti del portale e cifratura end-to-end
+
+Nel modale Trasferimenti, tab **Utenti dl** (solo admin, ogni azione chiede la conferma MFA e finisce nell'audit):
+
+- **Solo su invito:** l'admin indica email, nome e quota; l'invito vale 7 giorni e arriva via mail (il link resta copiabile se la mail non parte).
+  All'attivazione l'utente sceglie la password (PBKDF2) e configura il TOTP. Nessuna registrazione libera, nessun pagamento.
+- **Account separati** da quelli della console: entrano solo su `dl` (`/accedi`, `/area`), mai sulle API amministrative.
+- **Protezioni:** blocco temporaneo dopo 5 tentativi errati, TOTP anti-replay, cookie `__Host-` Secure/HttpOnly/SameSite=Strict,
+  sessione di 2 ore di inattività (massimo 12), controllo dell'origine sulle API.
+- **Gestione:** quota, reinvio invito, reset accesso, sospensione/riattivazione, sblocco, verifica e revoca delle chiavi, eliminazione.
+- **Quota:** conta lo spazio dei file che l'utente invia dal portale finché non vengono cancellati.
+
+**Cifratura end-to-end (WebCrypto, nessuna libreria esterna):**
+
+1. Ogni dispositivo dell'utente genera nel browser una coppia di chiavi ECDH P-256; la chiave privata resta in IndexedDB e non va mai al server.
+   Si può esportare un backup locale cifrato con password (PBKDF2-SHA256 600k + AES-GCM) e ripristinarlo su un altro dispositivo.
+2. L'impronta è lo SHA-256 della chiave pubblica: si confronta al telefono o con il QR; l'admin può segnarla come verificata.
+3. Chi invia cifra il file nel proprio browser per tutte le chiavi dei destinatari: chiave file AES-256-GCM a blocchi da 4 MiB
+   (AAD con indice e ultimo blocco), avvolta per ogni chiave con ECDH effimero + HKDF-SHA256. Anche il nome del file è cifrato.
+4. Monitor, MinIO, Dropbox e TransferNow vedono solo dati cifrati; il destinatario decifra nel browser e ogni blocco è verificato
+   (file alterati o troncati vengono rifiutati).
+5. Si può inviare E2E solo a destinatari registrati con almeno una chiave; il server controlla che le impronte appartengano a loro.
 
 ## Report & Avvisi (email)
 

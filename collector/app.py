@@ -36,6 +36,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, parse_qs
 # Security Activity Index engine (funzioni pure, testabili senza DB/SSH)
 import authx
+import portal_users
 import fleet_agents
 import fleet_kpi
 import fleet_report
@@ -2315,17 +2316,27 @@ def tx_create(b, user, source="upload"):
     bad = ["%s: %s" % (e, r[1]) for e, r in bad if r[0] in ("non_valido", "dominio_inesistente", "dominio_senza_mail")]
     if bad:
         return 400, {"error": "destinatari non validi — " + "; ".join(bad)}
+    e2e = b.get("e2e")
+    if e2e is not None:
+        if files or not transfers.e2e_header_ok(e2e, size):
+            return 400, {"error": "dati di cifratura non validi"}
+        if not rcpt:
+            return 400, {"error": "la cifratura richiede almeno un destinatario registrato"}
+        with db() as c:
+            err = portal_users.check_e2e_recipients(c, e2e, rcpt)
+        if err:
+            return 400, {"error": err}
     rec = ", ".join(rcpt)[:2000]
     tid, token = transfers.new_ids()
     now = int(time.time())
     with db() as c:
         c.execute("INSERT INTO transfers (id,token,created,created_by,provider,name,size,ctype,status,upload_started,"
-                  "expires,pw_hash,max_downloads,recipients,message,source,files,orig_size,retention_days) "
-                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  "expires,pw_hash,max_downloads,recipients,message,source,files,orig_size,retention_days,e2e) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (tid, token, now, user, prov.id, name, size, str(b.get("ctype") or "")[:100], "caricamento", now,
                    now + days * 86400, transfers.hash_pw(pw) if pw else None, maxd or None, rec,
                    str(b.get("message") or "")[:1000], source, json.dumps(files) if files else None,
-                   size if files else None, keep))
+                   size if files else None, keep, json.dumps(e2e) if e2e is not None else None))
         for e in rcpt:
             c.execute("INSERT INTO transfer_recipients (transfer_id,email,token,check_status) VALUES (?,?,?,?)",
                       (tid, e, transfers.new_ids()[1], transfers.check_email(e)[0]))
@@ -2431,6 +2442,9 @@ def tx_mail(t, r):
     exp = time.strftime("%d/%m/%Y %H:%M", time.localtime(t["expires"]))
     msg = (t.get("message") or "").strip()
     pw = "\nIl file è protetto da password: te la comunicherà il mittente su un altro canale.\n" if t.get("pw_hash") else ""
+    if t.get("e2e"):
+        pw += ("\nIl file è cifrato end-to-end: aprilo dal dispositivo su cui hai generato la tua chiave "
+               "(o ripristina il backup della chiave).\n")
     text = ("Ciao,\n\nti è stato inviato un file: %s (%s).\n%s\nScaricalo da questo link personale, valido fino al %s:\n%s\n%s"
             "\nIl link è personale: ogni download viene registrato.\n" % (
                 t["name"], _human(t["size"]), ("\n" + msg + "\n") if msg else "", exp, link, pw))
@@ -2444,7 +2458,8 @@ def tx_mail(t, r):
             'font-size:12px">%sLink personale: ogni download viene registrato.</div></div>') % (
         e(t["name"]), _human(t["size"]), exp,
         ('<p style="white-space:pre-wrap;margin:16px 0 0">%s</p>' % e(msg)) if msg else "", e(link),
-        "Il file è protetto da password: te la comunicherà il mittente su un altro canale.<br>" if t.get("pw_hash") else "")
+        ("Il file è protetto da password: te la comunicherà il mittente su un altro canale.<br>" if t.get("pw_hash") else "")
+        + ("🔒 Cifrato end-to-end: si apre solo sul dispositivo con la tua chiave privata.<br>" if t.get("e2e") else ""))
     smtp_send(r["email"], "File condiviso con te: %s" % t["name"], text, body)
 
 
@@ -2468,6 +2483,133 @@ def tx_notify_recipients(tid, actor, rid=None):
     if rows:
         audit(actor, "transfer_mail", tid, "", n == len(rows), "%d/%d inviate" % (n, len(rows)))
     return n
+
+
+def dl_users_state():
+    now = int(time.time())
+    with db() as c:
+        users = []
+        for u in c.execute("SELECT * FROM dl_users ORDER BY created DESC"):
+            u = dict(u)
+            keys = [dict(fp=k["fp"], label=k["label"], created=k["created"], verified_ts=k["verified_ts"],
+                         verified_by=k["verified_by"], pub=k["pub"])
+                    for k in c.execute("SELECT * FROM dl_keys WHERE user_id=? AND revoked_ts IS NULL ORDER BY id", (u["id"],))]
+            users.append({"id": u["id"], "email": u["email"], "name": u["name"], "status": u["status"],
+                          "quota": u["quota_bytes"], "used": transfers.dl_quota_used(c, u["id"]),
+                          "created": u["created"], "invited_by": u["invited_by"], "activated": u["activated"],
+                          "last_login": u["last_login"], "last_ip": u["last_ip"],
+                          "invite_pending": bool(u["invite_hash"]) and (u["invite_expires"] or 0) > now,
+                          "invite_expires": u["invite_expires"], "locked": (u["locked_until"] or 0) > now,
+                          "sent": c.execute("SELECT COUNT(*) FROM transfers WHERE owner_dl=?", (u["id"],)).fetchone()[0],
+                          "keys": keys})
+        log = [dict(r) for r in c.execute("SELECT a.*, u.email FROM dl_audit a LEFT JOIN dl_users u ON u.id=a.user_id "
+                                          "ORDER BY a.id DESC LIMIT 100")]
+    return {"users": users, "audit": log, "portal": TX_PORTAL, "smtp": bool(SMTP["host"] and SMTP["from"]),
+            "default_quota_gb": transfers.DL_QUOTA_DEFAULT_GB}
+
+
+def dl_invite_mail(email, name, link, quota, by):
+    e = html.escape
+    text = ("Ciao%s,\n\n%s ti ha invitato all'area riservata per inviare e ricevere file, anche cifrati end-to-end.\n"
+            "Quota: %s.\n\nAttiva l'accesso entro %d giorni da questo link (password + app di autenticazione):\n%s\n"
+            % (" " + name if name else "", by, _human(quota), transfers.DL_INVITE_DAYS, link))
+    body = ('<div style="font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:auto;padding:24px;'
+            'background:#0d1117;color:#e6edf3;border-radius:14px"><div style="font-size:13px;color:#a371f7;letter-spacing:.5px">'
+            'INVITO</div><h2 style="margin:6px 0 2px">Area riservata trasferimenti</h2><p>%s ti ha invitato a inviare e '
+            'ricevere file, anche cifrati end-to-end. Quota: <b>%s</b>.</p><p style="margin:22px 0"><a href="%s" '
+            'style="background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;text-decoration:none;padding:12px 22px;'
+            'border-radius:10px;font-weight:600">Attiva l\'accesso</a></p><div style="color:#8b949e;font-size:12px">Il link '
+            'vale %d giorni. Ti serve un\'app di autenticazione (Google Authenticator, 1Password, Authy…).</div></div>') % (
+        e(by), _human(quota), e(link), transfers.DL_INVITE_DAYS)
+    smtp_send(email, "Invito all'area riservata trasferimenti", text, body)
+
+
+def dl_action(act, b, user, ip):
+    now = int(time.time())
+    try:
+        uid = int(b.get("id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    with db() as c:
+        u = c.execute("SELECT * FROM dl_users WHERE id=?", (uid,)).fetchone() if uid else None
+        if act == "invite":
+            email = str(b.get("email") or "").strip().lower()
+            st, note = transfers.check_email(email)
+            if st in ("non_valido", "dominio_inesistente", "dominio_senza_mail"):
+                return 400, {"error": "email non valida: %s" % note}
+            try:
+                q = float(b.get("quota_gb") or transfers.DL_QUOTA_DEFAULT_GB)
+            except (TypeError, ValueError):
+                return 400, {"error": "quota non valida"}
+            if not 0.1 <= q <= 10240:
+                return 400, {"error": "quota tra 0,1 e 10240 GB"}
+            if c.execute("SELECT 1 FROM dl_users WHERE email=?", (email,)).fetchone():
+                return 409, {"error": "utente già presente"}
+            uid = c.execute("INSERT INTO dl_users (email,name,status,quota_bytes,created,invited_by) VALUES (?,?,?,?,?,?)",
+                            (email, str(b.get("name") or "").strip()[:80] or None, "invitato", int(q * 1024 ** 3), now,
+                             user["name"])).lastrowid
+            u = c.execute("SELECT * FROM dl_users WHERE id=?", (uid,)).fetchone()
+            act = "resend-invite"
+        if not u:
+            return 404, {"error": "utente inesistente"}
+        u = dict(u)
+        res = {"ok": True}
+        if act in ("resend-invite", "reset"):
+            tok = secrets.token_urlsafe(32)
+            fields = "invite_hash=?, invite_expires=?"
+            vals = [portal_users.sha(tok), now + transfers.DL_INVITE_DAYS * 86400]
+            if act == "reset" or u["status"] == "invitato":
+                fields += ", totp_secret=NULL, totp_last=NULL"
+            if act == "reset":
+                fields += ", status='invitato', pw_hash=NULL"
+                c.execute("DELETE FROM dl_sessions WHERE user_id=?", (uid,))
+            elif u["status"] != "invitato":
+                return 409, {"error": "utente già attivo: usa il reset"}
+            c.execute("UPDATE dl_users SET %s WHERE id=?" % fields, vals + [uid])
+            link = "%s/invito/%s" % (TX_PORTAL, tok)
+            try:
+                dl_invite_mail(u["email"], u["name"], link, u["quota_bytes"], user["name"])
+                res["mailed"] = True
+            except Exception as e:
+                res.update(mailed=False, mail_error=str(e)[:160])
+            res["link"] = link
+        elif act == "quota":
+            try:
+                q = float(b.get("quota_gb"))
+            except (TypeError, ValueError):
+                return 400, {"error": "quota non valida"}
+            if not 0.1 <= q <= 10240:
+                return 400, {"error": "quota tra 0,1 e 10240 GB"}
+            c.execute("UPDATE dl_users SET quota_bytes=? WHERE id=?", (int(q * 1024 ** 3), uid))
+        elif act == "suspend":
+            c.execute("UPDATE dl_users SET status='sospeso' WHERE id=?", (uid,))
+            c.execute("DELETE FROM dl_sessions WHERE user_id=?", (uid,))
+        elif act == "reactivate":
+            if u["status"] != "sospeso":
+                return 409, {"error": "utente non sospeso"}
+            c.execute("UPDATE dl_users SET status=?, fails=0, locked_until=NULL WHERE id=?",
+                      ("attivo" if u["pw_hash"] else "invitato", uid))
+        elif act == "unlock":
+            c.execute("UPDATE dl_users SET fails=0, locked_until=NULL WHERE id=?", (uid,))
+        elif act in ("verify-key", "revoke-key"):
+            fp = str(b.get("fp") or "")
+            col = "verified_ts=?, verified_by=?" if act == "verify-key" else "revoked_ts=?, verified_by=COALESCE(verified_by,?)"
+            if not c.execute("UPDATE dl_keys SET %s WHERE user_id=? AND fp=? AND revoked_ts IS NULL" % col,
+                             (now, user["name"], uid, fp)).rowcount:
+                return 404, {"error": "chiave inesistente"}
+        elif act == "delete":
+            if c.execute("SELECT COUNT(*) FROM transfers WHERE owner_dl=? AND purged_ts IS NULL AND status NOT IN "
+                         "('eliminato','errore')", (uid,)).fetchone()[0]:
+                return 409, {"error": "l'utente ha invii ancora presenti: revocali o attendi la cancellazione, "
+                                      "oppure sospendilo"}
+            c.execute("DELETE FROM dl_sessions WHERE user_id=?", (uid,))
+            c.execute("UPDATE dl_keys SET revoked_ts=COALESCE(revoked_ts,?) WHERE user_id=?", (now, uid))
+            c.execute("DELETE FROM dl_users WHERE id=?", (uid,))
+        else:
+            return 404, {"error": "azione sconosciuta"}
+        portal_users.audit(c, uid, "admin:" + user["name"], act, ip, True, u["email"])
+    audit(user["name"], "dl_user_" + act.replace("-", "_"), u["email"], ip, True)
+    return 200, res
 
 
 def tx_stats(days=30):
@@ -2632,13 +2774,32 @@ def tx_maintenance():
             tx_set(t["id"], last_poll=now, error=str(e)[:300])
 
 
+def tx_queue():
+    """Invii caricati dal portale dl (utenti invitati): il push verso il provider lo fa il monitor."""
+    with db() as c:
+        rows = [dict(r) for r in c.execute("SELECT id,created_by FROM transfers WHERE status='in_coda'")]
+    for r in rows:
+        with db() as c:
+            if not c.execute("UPDATE transfers SET status='in_invio', sent=0, error=NULL WHERE id=? AND status='in_coda'",
+                             (r["id"],)).rowcount:
+                continue
+        threading.Thread(target=tx_push, args=(r["id"], r["created_by"]), daemon=True).start()
+
+
 def tx_loop():
+    last = 0
     while True:
         try:
-            tx_maintenance()
+            tx_queue()
         except Exception as e:
-            print("transfers error:", str(e)[:200], flush=True)
-        time.sleep(300)
+            print("transfers queue error:", str(e)[:200], flush=True)
+        if time.time() - last >= 300:
+            last = time.time()
+            try:
+                tx_maintenance()
+            except Exception as e:
+                print("transfers error:", str(e)[:200], flush=True)
+        time.sleep(10)
 
 
 
@@ -3144,6 +3305,12 @@ class Handler(BaseHTTPRequestHandler):
                 "Cache-Control": "no-store"})
         if u.path == "/api/transfers":
             return self._json(200, tx_state())
+        if u.path == "/api/dlusers":
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            return self._json(200, dl_users_state())
+        if u.path == "/e2e.js":
+            return self._serve_file("e2e.js", "text/javascript; charset=utf-8")
         if u.path == "/api/transfers/stats":
             return self._json(200, tx_stats())
         if u.path == "/api/transfers/detail":
@@ -3397,6 +3564,13 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/logout":
                 return self._json_cookie(code, obj, cookie_str("", 0))
             return self._json(code, obj)
+
+        if u.path.startswith("/api/dlusers/"):
+            if user["role"] != "admin":
+                return self._json(403, {"error": "richiede admin"})
+            if not user["elevated"]:
+                return self._json(403, {"error": "conferma con il codice MFA", "elevate": True})
+            return self._json(*dl_action(u.path.rsplit("/", 1)[1], self._read_json(), user, self._ip()))
 
         if u.path.startswith("/api/transfers/"):
             act = u.path.rsplit("/", 1)[1]

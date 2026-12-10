@@ -11,6 +11,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import portal_users
 import transfers
 
 DATA_DIR = os.environ.get("MON_DATA_DIR", "/app/data")
@@ -23,10 +24,13 @@ TICKET_TTL = 6 * 3600
 PROV = transfers.providers()
 _rl_lock = threading.Lock()
 _rl = {}     # (kind, key) -> [ts...]
+_up_lock = threading.Lock()
+STATIC = {"e2e.js": None, "dl.js": None}
 
 
 def db():
-    c = sqlite3.connect(DB_PATH, timeout=30)
+    # autocommit: le risposte partono dentro i blocchi "with", lo stato deve essere gia' scritto
+    c = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA busy_timeout=30000")
     return c
@@ -88,18 +92,41 @@ class H(BaseHTTPRequestHandler):
             pass
         return peer
 
-    def hdrs(self):
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "
+    lock = _up_lock
+
+    @property
+    def PROV(self):
+        return PROV
+
+    @staticmethod
+    def db():
+        return db()
+
+    @staticmethod
+    def page(title, body, code=200):
+        return page(title, body, code)
+
+    @staticmethod
+    def human(n):
+        return human(n)
+
+    @staticmethod
+    def limited(kind, key, n, window):
+        return limited(kind, key, n, window)
+
+    def hdrs(self, csp=None):
+        self.send_header("Content-Security-Policy", csp or "default-src 'none'; style-src 'unsafe-inline'; "
                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
         self.send_header("Cache-Control", "no-store")
 
-    def out(self, code, body, ctype="text/html; charset=utf-8", extra=None):
+    def out(self, code, body, ctype="text/html; charset=utf-8", extra=None, csp=None):
         b = body.encode() if isinstance(body, str) else body
         self.send_response(code)
-        self.hdrs()
+        self.hdrs(csp)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(b)))
         for k, v in (extra or {}).items():
@@ -149,6 +176,21 @@ class H(BaseHTTPRequestHandler):
         u, p = self.parts()
         if p == ["healthz"]:
             return self.out(200, "ok", "text/plain")
+        if len(p) == 2 and p[0] == "s" and p[1] in STATIC:
+            if STATIC[p[1]] is None:
+                STATIC[p[1]] = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), p[1]), "rb").read()
+            return self.out(200, STATIC[p[1]], "text/javascript; charset=utf-8",
+                            {"Cache-Control": "no-cache"}, csp=portal_users.CSP_APP)
+        if p in (["accedi"], ["area"]) or (len(p) == 2 and p[0] == "invito") or p[:2] == ["api", "u"]:
+            if limited("uget", self.ip(), 600, 600):
+                return self.out(*page("Troppe richieste", "<h1>Troppe richieste</h1>", 429))
+            if p == ["accedi"]:
+                return portal_users.login_page(self)
+            if p == ["area"]:
+                return portal_users.area(self)
+            if p[0] == "invito":
+                return portal_users.invite_page(self, p[1])
+            return portal_users.api_get(self, u.path, urllib.parse.parse_qs(u.query))
         if len(p) < 2 or p[0] != "t":
             return self.notfound()
         if limited("get", self.ip(), 120, 600):
@@ -179,6 +221,8 @@ class H(BaseHTTPRequestHandler):
             body += "<div class=m style='margin-top:10px;white-space:pre-wrap'>%s</div>" % html.escape(t["message"])
         if t["rcpt"]:
             body += "<div class=m style='margin-top:6px'>Link personale per %s</div>" % html.escape(t["rcpt"])
+        if t.get("e2e"):
+            return self.landing_e2e(t, body)
         body += "<form method=post action='/t/%s'>" % html.escape(t["link_token"])
         if t.get("pw_hash"):
             body += "<input type=password name=pw placeholder='Password' autocomplete=off required autofocus>"
@@ -187,8 +231,25 @@ class H(BaseHTTPRequestHandler):
             body += "<div class=e>%s</div>" % html.escape(err)
         return self.out(*page(t["name"], body))
 
+    def landing_e2e(self, t, body):
+        """Il file e' cifrato: decifra solo il browser del destinatario, con la chiave privata del dispositivo."""
+        body = body.replace("<h1>File condiviso con te</h1>", "<h1>🔒 File cifrato per te</h1>")
+        body += ("<div id=e2e data-token='%s' data-pw='%d' data-header='%s'></div><div class=m style='margin-top:12px'>"
+                 "Cifrato end-to-end: si decifra solo su un dispositivo con la tua chiave privata.</div>"
+                 "<script src='/s/e2e.js'></script><script src='/s/dl.js'></script>") % (
+            html.escape(t["link_token"]), 1 if t.get("pw_hash") else 0, html.escape(t["e2e"], quote=True))
+        return self.out(*page(t["name"], body), csp=portal_users.CSP_APP)
+
     def do_POST(self):
         u, p = self.parts()
+        if p in (["accedi"], ["esci"]) or (len(p) == 2 and p[0] == "invito") or p[:2] == ["api", "u"]:
+            if p == ["accedi"]:
+                return portal_users.login_post(self)
+            if p == ["esci"]:
+                return portal_users.logout(self)
+            if p[0] == "invito":
+                return portal_users.invite_post(self, p[1])
+            return portal_users.api_post(self, u.path, urllib.parse.parse_qs(u.query))
         if len(p) != 2 or p[0] != "t":
             return self.notfound()
         ip = self.ip()

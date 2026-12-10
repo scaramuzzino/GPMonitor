@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 CHUNK = 16 * 1024 * 1024          # pezzo di upload browser -> monitor
-STATUSES = ("caricamento", "compressione", "in_invio", "attivo", "errore", "revocato", "scaduto", "eliminato")
+STATUSES = ("caricamento", "in_coda", "compressione", "in_invio", "attivo", "errore", "revocato", "scaduto", "eliminato")
 PURGE_AFTER_DAYS = int(os.environ.get("MON_TX_PURGE_DAYS", "7"))   # file remoto cancellato N giorni dopo la scadenza
 
 SCHEMA = (
@@ -43,11 +43,76 @@ SCHEMA = (
         token TEXT UNIQUE NOT NULL, check_status TEXT, sent_ts INTEGER, send_error TEXT, opened_ts INTEGER,
         first_dl_ts INTEGER, last_dl_ts INTEGER, downloads INTEGER DEFAULT 0, last_ip TEXT)""",
     "CREATE INDEX IF NOT EXISTS idx_txrc_tid ON transfer_recipients(transfer_id)",
+    # utenti del portale (solo su invito, separati dagli utenti GPMonitor)
+    """CREATE TABLE IF NOT EXISTS dl_users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, name TEXT, pw_hash TEXT,
+        totp_secret TEXT, totp_last INTEGER, status TEXT NOT NULL, quota_bytes INTEGER NOT NULL,
+        created INTEGER NOT NULL, invited_by TEXT, invite_hash TEXT, invite_expires INTEGER,
+        activated INTEGER, last_login INTEGER, last_ip TEXT, fails INTEGER DEFAULT 0, locked_until INTEGER)""",
+    """CREATE TABLE IF NOT EXISTS dl_sessions (
+        sid_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created INTEGER NOT NULL, last INTEGER NOT NULL,
+        ip TEXT, ua TEXT)""",
+    """CREATE TABLE IF NOT EXISTS dl_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT, alg TEXT NOT NULL,
+        pub TEXT NOT NULL, fp TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, revoked_ts INTEGER,
+        verified_ts INTEGER, verified_by TEXT)""",
+    """CREATE TABLE IF NOT EXISTS dl_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, user_id INTEGER, actor TEXT, action TEXT NOT NULL,
+        ip TEXT, ok INTEGER, detail TEXT)""",
 )
 MIGRATE = (
     ("transfers", "files", "TEXT"), ("transfers", "orig_size", "INTEGER"), ("transfers", "zip_ms", "INTEGER"),
     ("transfers", "retention_days", "INTEGER DEFAULT 7"), ("transfer_downloads", "recipient_id", "INTEGER"),
+    ("transfers", "owner_dl", "INTEGER"), ("transfers", "e2e", "TEXT"),
 )
+DL_QUOTA_DEFAULT_GB = int(os.environ.get("MON_DL_QUOTA_GB", "50"))
+DL_INVITE_DAYS = 7
+DL_SESSION_IDLE = 2 * 3600
+DL_SESSION_MAX = 12 * 3600
+E2E_CT_CHUNK = 4 * 1024 * 1024
+FP_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def dl_quota_used(c, uid):
+    """Spazio occupato da un utente del portale: invii non ancora cancellati dal provider."""
+    r = c.execute("SELECT COALESCE(SUM(size),0) FROM transfers WHERE owner_dl=? AND purged_ts IS NULL "
+                  "AND status NOT IN ('eliminato')", (uid,)).fetchone()
+    return int(r[0] or 0)
+
+
+def e2e_ct_size(size):
+    pt = E2E_CT_CHUNK - 16
+    return size + 16 * max(1, -(-size // pt))
+
+
+def e2e_header_ok(h, size):
+    """Validazione strutturale dell'header GPE1 (la crittografia avviene solo nei browser)."""
+    try:
+        if not isinstance(h, dict) or h.get("v") != 1 or h.get("cs") != E2E_CT_CHUNK or int(h.get("size")) <= 0:
+            return False
+        if int(size) != e2e_ct_size(int(h["size"])):
+            return False
+        keys = h.get("keys")
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 64:
+            return False
+        for k in keys:
+            if not FP_RE.match(str(k.get("fp") or "")):
+                return False
+            for f in ("epk", "salt", "iv", "wk"):
+                base64.b64decode(str(k.get(f) or ""), validate=True)
+        base64.b64decode(str(h.get("prefix") or ""), validate=True)
+        return len(json.dumps(h)) <= 64 * 1024
+    except Exception:
+        return False
+
+
+def spki_fp(pub_b64):
+    """Impronta SHA-256 della chiave pubblica (SPKI DER, base64), come nel browser."""
+    der = base64.b64decode(pub_b64, validate=True)
+    # P-256 SPKI non compresso = 91 byte con prefisso fisso
+    if len(der) != 91 or not der.startswith(bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")):
+        raise ValueError("chiave pubblica non P-256")
+    return hashlib.sha256(der).hexdigest()
 RETENTION_CHOICES = (0, 1, 3, 7, 14, 30, 60, 90)
 
 
@@ -242,6 +307,8 @@ def public_view(t):
             "orig_size", "zip_ms", "retention_days")
     d = {k: t.get(k) for k in keys}
     d["has_password"] = bool(t.get("pw_hash"))
+    d["e2e"] = bool(t.get("e2e"))
+    d["owner_dl"] = t.get("owner_dl")
     try:
         d["files"] = json.loads(t.get("files") or "null")
     except ValueError:
@@ -330,7 +397,7 @@ def _open_url(url, start, headers=None):
 
 class S3(Provider):
     id = "minio"
-    label = "MinIO (S3)"
+    label = "MinIO (gpminio)"
     caps = {"max_size_gb": None, "native_expiry": False, "native_password": False, "native_max_downloads": False,
             "native_tracking": False, "data_in_fleet": True, "resume_download": True}
     PART = 64 * 1024 * 1024

@@ -851,6 +851,14 @@
   .txpvc.on{border-color:var(--c1);background:linear-gradient(135deg,color-mix(in srgb,var(--c1) 30%,#0d1117),#0d1117);box-shadow:0 0 18px color-mix(in srgb,var(--c1) 45%,transparent)}
   .txpw{display:flex;gap:6px}
   .txrcchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px} .txrcc{font-size:12px;padding:3px 10px;border-radius:20px;border:1px solid #30363d}
+  .dlu{display:flex;flex-direction:column;gap:14px} .dlinv{background:linear-gradient(135deg,#7c3aed14,#2563eb10);border:1px solid #7c3aed44;border-radius:14px;padding:14px}
+  .dlinvr{display:flex;gap:8px;align-items:center;flex-wrap:wrap} .dlinvr .txin{flex:1;min-width:150px;margin:0} .dlinvr #dlQuota{flex:0 0 90px;min-width:0}
+  .dlul{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px} .dlur{background:var(--card2,#161b22);border:1px solid var(--bd,#30363d);border-radius:14px;padding:14px;transition:transform .2s,box-shadow .2s}
+  .dlur:hover{transform:translateY(-2px);box-shadow:0 10px 26px #0006} .dlh{margin-bottom:8px} .dlq{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+  .dlqb{height:8px;background:#21262d;border-radius:6px;overflow:hidden} .dlqb i{display:block;height:100%;background:linear-gradient(90deg,#a371f7,#58a6ff);transition:width .6s}
+  .dlk>div{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0} .dlfp{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#d2a8ff}
+  .dla{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px} .dlaud{font-size:12.5px} .dlaud summary{cursor:pointer;color:var(--mut)} .dlaud>div{padding:3px 0;border-top:1px solid #21262d}
+  .dle2et{display:flex;gap:8px;align-items:center;margin-top:12px;font-weight:600;color:#d2a8ff;cursor:pointer} .dle2e{border:1px solid #7c3aed55;border-radius:10px;padding:8px 10px;margin:6px 0;display:flex;flex-direction:column;gap:5px;background:#7c3aed0d}
   .txrcc.ok{color:#3fb950;border-color:#3fb95055} .txrcc.bad{color:#ff7b72;border-color:#f8514966;background:#f8514912} .txrcc.warn{color:#d29922;border-color:#d2992266} .txrcc.mut{color:var(--mut)}
   .txgo{display:flex;gap:10px;align-items:center;margin-top:18px}
   .txup{display:flex;gap:18px;align-items:center;margin-top:16px;padding:14px;border-radius:16px;background:#ffffff08;border:1px solid #a371f744;animation:txin .3s}
@@ -1162,6 +1170,7 @@
   .drawer .peer-row .pstat.confirmed{color:var(--ok)}
   .drawer .peer-row .pinfo{flex:1;color:var(--mut);font-size:11px}
 </style>
+<script src="/e2e.js"></script>
 </head>
 <body>
 <header>
@@ -2011,8 +2020,8 @@ function txBtn(name){
   const busy=TX&&TX.items.some(x=>["caricamento","compressione","in_invio"].includes(x.status));
   return `<span class="iconbtn tx ${busy?'busy':''}" data-txdash="${escapeHtml(name)}" title="Trasferimenti di file grandi — apri gestione">${TX_ICON(16)}</span>`;
 }
-let TX=null, TXS=null, txTab="list", txSelId=null, txDet=null, txTimer=null, txUp=null, txReport=null, txFiles=[], txRc={}, txRcT=null, txFilter="";
-const TX_ST={caricamento:"caricamento",compressione:"compressione ZIP",in_invio:"invio al provider",attivo:"attivo",errore:"errore",revocato:"revocato",scaduto:"scaduto",eliminato:"eliminato"};
+let TXU=null, txE2E=false, TX=null, TXS=null, txTab="list", txSelId=null, txDet=null, txTimer=null, txUp=null, txReport=null, txFiles=[], txRc={}, txRcT=null, txFilter="";
+const TX_ST={caricamento:"caricamento",in_coda:"in coda dal portale",compressione:"compressione ZIP",in_invio:"invio al provider",attivo:"attivo",errore:"errore",revocato:"revocato",scaduto:"scaduto",eliminato:"eliminato"};
 const TX_PC={minio:["#c72e49","#ff6b81"],dropbox:["#0061fe","#56a3ff"],transfernow:["#00b894","#55efc4"]};
 const TX_PD={minio:"Storage S3 nostro su GP05: i file non escono mai dalla flotta, tracciamento completo dal portale.",dropbox:"App Dropbox dedicata: cartella privata dell'app, il link reale non esce mai.",transfernow:"Servizio europeo per file enormi (fino a 5 TB), region UE e conteggio download del provider."};
 const TX_KEEP={0:"subito",1:"1 giorno",3:"3 giorni",7:"7 giorni",14:"14 giorni",30:"30 giorni",60:"60 giorni",90:"90 giorni"};
@@ -2034,6 +2043,7 @@ async function txLoad(){
   try{ const r=await fetch("/api/transfers"); if(r.status===401) return gotoLogin(); TX=await r.json(); }catch(e){ return; }
   if(txSelId){ try{ const r=await fetch("/api/transfers/detail?id="+encodeURIComponent(txSelId)); txDet=r.ok?await r.json():null; }catch(e){} }
   if(txTab==="stats"){ try{ TXS=await (await fetch("/api/transfers/stats")).json(); }catch(e){} }
+  if(txTab==="users"||(txTab==="new"&&txE2E)){ try{ const r=await fetch("/api/dlusers"); if(r.ok) TXU=await r.json(); }catch(e){} }
   txRender();
 }
 function txHero(){
@@ -2046,7 +2056,7 @@ function txHero(){
       <div><b>${txB(st.bytes_30d)}</b><span>scaricati · 30 gg</span></div>
       <div><b>${busy}</b><span>in lavorazione</span></div>
     </div>
-    <div class="txtabs">${[["list","Storico"],["new","Nuovo invio"],["stats","Analisi"],["prov","Provider"]].map(([k,l])=>`<span class="${txTab===k&&!txSelId?'on':''}" data-txtab="${k}">${l}</span>`).join("")}</div></div>`;
+    <div class="txtabs">${[["list","Storico"],["new","Nuovo invio"],["stats","Analisi"],["prov","Provider"]].concat(ME&&ME.role==="admin"?[["users","Utenti dl"]]:[]).map(([k,l])=>`<span class="${txTab===k&&!txSelId?'on':''}" data-txtab="${k}">${l}</span>`).join("")}</div></div>`;
 }
 function txRender(){
   const b=document.getElementById("txBody"); if(!b||!TX) return;
@@ -2058,9 +2068,59 @@ function txRender(){
   else if(txTab==="new") h+=txNewHtml();
   else if(txTab==="prov") h+=txProvHtml();
   else if(txTab==="stats") h+=txStatsHtml();
+  else if(txTab==="users") h+=txUsersHtml();
   else h+=txListHtml();
   h+=`</div>`; if(h===b._last) return; b._last=h; b.innerHTML=h;
-  if(txTab==="new"&&!txSelId){ txFilesRender(); txUpRender(); txRcRender(); }
+  if(txTab==="new"&&!txSelId){ txFilesRender(); txUpRender(); txRcRender(); txE2ERender(); }
+}
+const DL_ST={invitato:["warn","invitato"],attivo:["ok","attivo"],sospeso:["bad","sospeso"]};
+function txUsersHtml(){
+  if(!TXU) return `<div class="txempty">Caricamento utenti…</div>`;
+  const u=TXU.users, act=(x)=>{ const b=(a,l,cls)=>`<span class="txbtn ghost sm ${cls||""}" data-dlact="${a}" data-dlid="${x.id}">${l}</span>`;
+    return [b("quota","quota"), x.status==="invitato"?b("resend-invite","✉ reinvia invito"):"", x.status!=="invitato"?b("reset","↺ reset accesso"):"",
+      x.status==="sospeso"?b("reactivate","riattiva"):b("suspend","sospendi","warn"), x.locked?b("unlock","sblocca"):"", b("delete","elimina","bad")].join(""); };
+  return `<div class="dlu"><div class="dlinv"><div class="txlbl">Invita un utente <span class="txmut">riceve via mail il link per impostare password e MFA (valido 7 giorni)</span></div>
+      <div class="dlinvr"><input class="txin" id="dlEmail" type="email" placeholder="email"><input class="txin" id="dlName" placeholder="nome (facoltativo)"><input class="txin" id="dlQuota" type="number" min="0.1" step="0.1" value="${TXU.default_quota_gb}" title="quota in GB"><span class="txmut">GB</span><span class="txbtn" data-dlinv>✉ Invita</span></div>
+      <div id="dlInvRes"></div></div>
+    <div class="dlul">${u.length?u.map(x=>{ const pct=Math.min(100,100*x.used/Math.max(1,x.quota)), st=DL_ST[x.status]||["mut",x.status];
+      return `<div class="dlur"><div class="dlh"><b>${escapeHtml(x.name||x.email)}</b>${x.name?` <span class="txmut">${escapeHtml(x.email)}</span>`:""} <span class="txrcc ${st[0]}">${st[1]}</span>${x.locked?' <span class="txrcc bad">bloccato</span>':""}${x.invite_pending?` <span class="txmut">invito valido ${txRel(x.invite_expires)}</span>`:""}</div>
+        <div class="dlq"><div class="dlqb"><i style="width:${pct}%"></i></div><span class="txmut">${txB(x.used)} di ${txB(x.quota)} · ${x.sent} invii · ultimo accesso ${x.last_login?txRel(x.last_login)+(x.last_ip?" da "+escapeHtml(x.last_ip):""):"mai"}</span></div>
+        <div class="dlk">${x.keys.length?x.keys.map(k=>`<div><span class="dlfp">🔑 ${escapeHtml(k.label||"dispositivo")} · ${escapeHtml(GPE.fmtFp(k.fp))}</span>${k.verified_ts?`<span class="txrcc ok" title="verificata da ${escapeHtml(k.verified_by||"")}">✓ verificata</span>`:`<span class="txbtn ghost sm" data-dlact="verify-key" data-dlid="${x.id}" data-dlfp="${k.fp}">✓ ho confrontato l'impronta</span>`}<span class="txbtn ghost sm bad" data-dlact="revoke-key" data-dlid="${x.id}" data-dlfp="${k.fp}">revoca</span></div>`).join(""):`<span class="txmut">nessuna chiave di cifratura: la genera dal suo dispositivo nell'area riservata</span>`}</div>
+        <div class="dla">${act(x)}</div></div>`; }).join(""):`<div class="txempty">Nessun utente invitato.</div>`}</div>
+    <details class="dlaud"><summary>Registro accessi e azioni del portale (${TXU.audit.length})</summary>${TXU.audit.map(a=>`<div><span class="txmut">${new Date(a.ts*1000).toLocaleString("it-IT")}</span> ${a.ok?"":"✕ "}<b>${escapeHtml(a.action)}</b> ${escapeHtml(a.email||"")} <span class="txmut">${escapeHtml(a.actor||"")} ${escapeHtml(a.ip||"")} ${escapeHtml(a.detail||"")}</span></div>`).join("")}</details></div>`;
+}
+async function dlAct(act,id,fp){
+  const x=TXU.users.find(u=>u.id===id); if(!x) return; const body={id,fp};
+  const C=(html,ok,danger)=>uiConfirm("",{title:"Utente "+x.email,html,ok,danger});
+  if(act==="quota"){ const v=await uiPrompt("Nuova quota in GB (usati "+txB(x.used)+")",String(+(x.quota/1073741824).toFixed(1)),{title:"Quota di "+x.email}); if(v==null) return; body.quota_gb=+String(v).replace(",","."); }
+  else if(act==="reset"&&!await C("Azzero password e MFA: le sessioni vengono chiuse e riceve un nuovo invito. Le chiavi di cifratura restano.","Reset",true)) return;
+  else if(act==="suspend"&&!await C("Non potrà più accedere né inviare. I suoi link già inviati restano validi finché non li revochi.","Sospendi",true)) return;
+  else if(act==="delete"&&!await C("Elimino l'utente e revoco le sue chiavi. Possibile solo se non ha invii ancora presenti.","Elimina",true)) return;
+  else if(act==="revoke-key"&&!await C("Revoco la chiave <b>"+escapeHtml(GPE.fmtFp(fp))+"</b>: non riceverà più file cifrati per quel dispositivo.","Revoca",true)) return;
+  else if(act==="verify-key"&&!await C("Confermi di aver confrontato con l'utente (al telefono, di persona o col QR) l'impronta<br><b style='font-family:monospace'>"+escapeHtml(GPE.fmtFp(fp))+"</b>?","Confermo")) return;
+  const r=await uapiElev("/api/dlusers/"+act,body);
+  if(!r.ok) return uiAlert(r.j.error||"errore",{title:"Operazione non riuscita",danger:true});
+  if(r.j.link) uiAlert("",{title:r.j.mailed?"Invito inviato":"Mail non inviata",html:(r.j.mailed?"Mail inviata a "+escapeHtml(x.email)+".":"Errore mail: "+escapeHtml(r.j.mail_error||""))+"<br>Link di attivazione (personale, 7 giorni):<br><code style='word-break:break-all'>"+escapeHtml(r.j.link)+"</code>"});
+  txLoad();
+}
+async function dlInvite(){
+  const email=document.getElementById("dlEmail").value.trim(); if(!email) return;
+  const r=await uapiElev("/api/dlusers/invite",{email,name:document.getElementById("dlName").value,quota_gb:+String(document.getElementById("dlQuota").value).replace(",",".")});
+  if(!r.ok) return uiAlert(r.j.error||"errore",{title:"Invito non riuscito",danger:true});
+  uiAlert("",{title:r.j.mailed?"Invito inviato":"Utente creato, mail non inviata",html:(r.j.mailed?"Mail inviata a <b>"+escapeHtml(email)+"</b>.":"Errore mail: "+escapeHtml(r.j.mail_error||"")+"<br>Invia tu il link.")+"<br><br>Link di attivazione (personale, 7 giorni):<br><code style='word-break:break-all'>"+escapeHtml(r.j.link)+"</code>"});
+  txLoad();
+}
+function txE2EKeys(){
+  const list=[...new Set((document.getElementById("txRec")?.value||"").split(/[,;\s]+/).map(s=>s.trim().toLowerCase()).filter(Boolean))];
+  return list.map(e=>{ const u=TXU&&TXU.users.find(x=>x.email===e&&x.status==="attivo"); return {email:e, user:u, keys:u?u.keys:[]}; });
+}
+function txE2ERender(){
+  const box=document.getElementById("txE2EBox"); if(!box) return; const cb=document.getElementById("txE2E"); if(cb) cb.checked=txE2E;
+  if(!txE2E){ box.innerHTML=""; return; }
+  if(!TXU){ box.innerHTML=`<div class="txmut">carico le chiavi dei destinatari…</div>`; return; }
+  const r=txE2EKeys();
+  box.innerHTML=`<div class="dle2e">${txFiles.length>1?`<div class="txrcc bad">✕ la cifratura vale per un file alla volta: crea prima uno ZIP</div>`:""}${r.length?r.map(x=>`<div><b>${escapeHtml(x.email)}</b> ${x.keys.length?x.keys.map(k=>`<span class="dlfp">🔑 ${escapeHtml(k.label||"")} ${escapeHtml(GPE.fmtFp(k.fp))}</span>${k.verified_ts?' <span class="txrcc ok">✓</span>':' <span class="txrcc warn" title="impronta non ancora confrontata">non verificata</span>'}`).join(" "):`<span class="txrcc bad">✕ ${x.user?"nessuna chiave":"non è un utente dl attivo"}</span>`}</div>`).join(""):`<div class="txmut">indica i destinatari: devono essere utenti dl con una chiave registrata</div>`}
+    <div class="txmut">Il file viene cifrato in questo browser prima dell'upload: monitor e provider vedono solo dati cifrati.</div></div>`;
 }
 function txHeroOnly(){ const o=document.querySelector("#txBody .txhero"); if(o){ const t=document.createElement("div"); t.innerHTML=txHero(); o.replaceWith(t.firstElementChild); } }
 function txPhase(x){
@@ -2076,7 +2136,7 @@ function txListHtml(){
     const [c1,c2]=txCol(x.provider), pct=x.max_downloads?Math.min(100,Math.round(100*(x.downloads||0)/x.max_downloads)):null;
     h+=`<div class="txrow" data-txsel="${x.id}" style="--c1:${c1};--c2:${c2}">
       <div class="txfi">${x.files||x.orig_size?"🗜":"📄"}</div>
-      <div class="txmain"><b>${escapeHtml(x.name)}</b>${x.has_password?' <span title="protetto da password">🔒</span>':''}
+      <div class="txmain"><b>${escapeHtml(x.name)}</b>${x.e2e?' <span class="txrcc ok" title="cifrato end-to-end">🔐 E2E</span>':''}${x.owner_dl?' <span class="txrcc mut" title="inviato da un utente del portale">portale</span>':''}${x.has_password?' <span title="protetto da password">🔒</span>':''}
         <div class="txmut">${txB(x.size)}${x.orig_size&&x.orig_size!==x.size?` (da ${txB(x.orig_size)})`:""} · ${escapeHtml(txProv(x.provider).label)} · ${fmtT(x.created)} · ${escapeHtml(x.created_by||"")}${x.recipients?` · → ${escapeHtml(x.recipients.length>60?x.recipients.slice(0,60)+"…":x.recipients)}`:""}</div>
         ${txPhase(x)}${x.status==="errore"&&x.error?`<div class="txerr">${escapeHtml(x.error.slice(0,160))}</div>`:""}</div>
       <div class="txside"><span class="txst ${x.status}">${TX_ST[x.status]||x.status}</span>
@@ -2158,7 +2218,7 @@ function txDonut(parts){
 }
 function txStatsHtml(){
   if(!TXS) return `<div class="txempty">calcolo…</div>`;
-  const S=TXS, sc={attivo:"#3fb950",scaduto:"#8b949e",revocato:"#d29922",eliminato:"#484f58",errore:"#f85149",caricamento:"#a371f7",in_invio:"#58a6ff",compressione:"#a371f7"};
+  const S=TXS, sc={attivo:"#3fb950",scaduto:"#8b949e",revocato:"#d29922",eliminato:"#484f58",errore:"#f85149",caricamento:"#a371f7",in_coda:"#a371f7",in_invio:"#58a6ff",compressione:"#a371f7"};
   const tr=S.recipients.reduce((a,r)=>[a[0]+r.sent,a[1]+r.opened,a[2]+r.downloaded],[0,0,0]);
   const fun=(l,v,m)=>`<div class="txfun"><span>${l}</span><div class="txbar"><i style="width:${m?Math.round(100*v/m):0}%"></i></div><b>${v}</b></div>`;
   const mxp=Math.max(1,...S.providers.map(p=>Math.max(p.mbps_provider||0,p.mbps_upload||0)));
@@ -2199,6 +2259,7 @@ function txNewHtml(){
       <div class="txpw"><input class="txin" id="txPw" type="password" autocomplete="new-password" placeholder="almeno 8 caratteri"><span class="txbtn ghost sm" data-txeye>👁</span><span class="txbtn ghost sm" data-txgenpw>genera</span></div>
       <div class="txlbl">Destinatari <span class="txmut">${TX.smtp?"ognuno riceve via mail un link personale":"verranno creati link personali da copiare"}</span></div>
       <textarea class="txin" id="txRec" rows="2" placeholder="mario@esempio.it, laura@studio.it"></textarea><div id="txRcBox"></div>
+      ${ME&&ME.role==="admin"&&window.GPE&&crypto.subtle&&!txReport?`<label class="dle2et"><input type="checkbox" id="txE2E" ${txE2E?"checked":""}> 🔒 Cifra end-to-end per destinatari registrati</label><div id="txE2EBox"></div>`:""}
       <div class="txlbl">Messaggio</div><textarea class="txin" id="txMsg" rows="3" maxlength="1000" placeholder="mostrato nella mail e nella pagina di download"></textarea>
       <div class="txgo"><span class="txbtn big" id="txGo" data-txgo>⇪ Carica e crea il link</span><span class="txbtn ghost" id="txStop" data-txstop style="display:none">annulla</span></div>
     </div></div>`;
@@ -2264,8 +2325,14 @@ async function txStart(){
     txReport=null; txTab="list"; return txLoad();
   }
   if(!txFiles.length) return uiAlert("Trascina o scegli almeno un file.",{title:"Nuovo invio"});
-  const zip=txFiles.length>1, size=txFiles.reduce((a,f)=>a+f.file.size,0);
-  const body=Object.assign({files:txFiles.map(f=>({name:f.path,size:f.file.size})),zip,name:zip?(document.getElementById("txZipName")?.value||""):txFiles[0].file.name,ctype:zip?"application/zip":txFiles[0].file.type},opt);
+  let zip=txFiles.length>1, size=txFiles.reduce((a,f)=>a+f.file.size,0), enc=null, body;
+  if(txE2E){
+    if(zip) return uiAlert("La cifratura end-to-end vale per un file alla volta: crea prima uno ZIP.",{title:"Cifratura"});
+    const r0=txE2EKeys(), keys=[]; if(!r0.length) return uiAlert("Indica almeno un destinatario registrato.",{title:"Cifratura"});
+    for(const x of r0){ if(!x.keys.length) return uiAlert(x.email+": "+(x.user?"nessuna chiave registrata":"non è un utente dl attivo"),{title:"Cifratura",danger:true}); keys.push(...x.keys.map(k=>({fp:k.fp,pub:k.pub}))); }
+    enc=await GPE.newHeader(keys, size, txFiles[0].file.name);
+    body=Object.assign({name:txFiles[0].file.name,size:GPE.ctSize(size),ctype:"application/octet-stream",e2e:enc.header},opt); size=body.size;
+  } else body=Object.assign({files:txFiles.map(f=>({name:f.path,size:f.file.size})),zip,name:zip?(document.getElementById("txZipName")?.value||""):txFiles[0].file.name,ctype:zip?"application/zip":txFiles[0].file.type},opt);
   const r=await uapiElev("/api/transfers/init",body);
   if(!r.ok) return uiAlert(r.j.error||"errore",{title:"Invio non avviato",danger:true});
   txUp={id:r.j.id,name:zip?(body.name||"trasferimento")+".zip":txFiles[0].file.name,size,sent:0,t0:Date.now(),stop:false,done:false,msg:"",zip};
@@ -2275,7 +2342,8 @@ async function txStart(){
     if(txUp.stop){ txUp.msg="annullato: il caricamento parziale viene ripulito in automatico"; txUp.done=true; txUpRender(); setTimeout(()=>{ txUp=null; txUpRender(); },4000); return; }
     const end=Math.min(off+CH,size);
     try{
-      const res=await fetch(`/api/transfers/chunk?id=${encodeURIComponent(txUp.id)}&off=${off}`,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:txSlice(off,end)});
+      const blob=enc?await GPE.encRange(enc.fileKey,enc.prefix,(a,b)=>txFiles[0].file.slice(a,b),txFiles[0].file.size,off/GPE.CT_CHUNK,end/GPE.CT_CHUNK+(end===size?1:0)):txSlice(off,end);
+      const res=await fetch(`/api/transfers/chunk?id=${encodeURIComponent(txUp.id)}&off=${off}`,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:blob});
       const j=await res.json().catch(()=>({}));
       if(res.ok){ off=j.received; fails=0; txUp.msg=""; }
       else if(res.status===409&&j.received!=null){ off=j.received; }
@@ -2306,7 +2374,9 @@ async function txCopy(t,l){ try{ await navigator.clipboard.writeText(l); const o
 (function(){
   const ov=document.getElementById("txOvl");
   ov.addEventListener("click",async e=>{
-    const t=e.target.closest("[data-txtab],[data-txsel],[data-txback],[data-txcopy],[data-txrcopy],[data-txresend],[data-txact],[data-txgo],[data-txstop],[data-txgenpw],[data-txeye],[data-txnorep],[data-txpv],[data-txchips] .txchip,[data-txrm],[data-txclear],[data-txdir]"); if(!t) return;
+    const t=e.target.closest("[data-txtab],[data-txsel],[data-txback],[data-txcopy],[data-txrcopy],[data-txresend],[data-txact],[data-txgo],[data-txstop],[data-txgenpw],[data-txeye],[data-txnorep],[data-txpv],[data-txchips] .txchip,[data-txrm],[data-txclear],[data-txdir],[data-dlact],[data-dlinv]"); if(!t) return;
+    if(t.dataset.dlact){ return dlAct(t.dataset.dlact,+t.dataset.dlid,t.dataset.dlfp); }
+    if(t.dataset.dlinv!=null){ return dlInvite(); }
     if(t.dataset.txcopy){ e.preventDefault(); e.stopPropagation(); const x=TX.items.find(i=>i.id===t.dataset.txcopy); if(x) txCopy(t,txLink(x)); return; }
     if(t.dataset.txrcopy){ e.stopPropagation(); return txCopy(t,t.dataset.txrcopy); }
     if(t.dataset.txresend){ const r=await uapi("/api/transfers/resend",{id:txDet.item.id,rid:+t.dataset.txresend}); if(!r.ok) uiAlert(r.j.error||"errore",{title:"Reinvio non riuscito",danger:true}); else { t.textContent="✓ inviata"; txLoad(); } return; }
@@ -2330,9 +2400,10 @@ async function txCopy(t,l){ try{ await navigator.clipboard.writeText(l); const o
     if(e.target.id==="txFile") txAddFiles([...e.target.files].map(f=>[f,f.name]));
     if(e.target.id==="txDir") txAddFiles([...e.target.files].map(f=>[f,f.webkitRelativePath||f.name]));
     if(e.target.id==="txFile"||e.target.id==="txDir") e.target.value="";
+    if(e.target.id==="txE2E"){ txE2E=e.target.checked; txE2ERender(); if(txE2E&&!TXU) fetch("/api/dlusers").then(r=>r.ok?r.json():null).then(j=>{ TXU=j; txE2ERender(); }); }
   });
   ov.addEventListener("input",e=>{
-    if(e.target.id==="txRec") txRcCheck();
+    if(e.target.id==="txRec"){ txRcCheck(); txE2ERender(); }
     if(e.target.id==="txQ"){ txFilter=e.target.value; const pos=e.target.selectionStart; txRender(); const q=document.getElementById("txQ"); if(q){ q.focus(); q.setSelectionRange(pos,pos); } }
   });
   ov.addEventListener("dragover",e=>{ const d=e.target.closest&&e.target.closest("#txDrop"); if(d){ e.preventDefault(); d.classList.add("over"); } });
