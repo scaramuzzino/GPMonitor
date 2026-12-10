@@ -762,6 +762,126 @@
   .livedot{font-size:11px;color:var(--ok);font-weight:600;letter-spacing:.02em;animation:lblink 1.4s ease-in-out infinite}
   @keyframes lblink{0%,100%{opacity:1}50%{opacity:.32}}
   .modal.dockdash .mhead b svg{width:26px;height:18px}
+  .iconbtn.tx{color:#a371f7} .iconbtn.tx:hover{border-color:#a371f7;background:#221a33} .iconbtn.tx.busy{border-color:#a371f7;animation:txpulse 1.6s infinite}
+  @keyframes txpulse{50%{box-shadow:0 0 0 4px #a371f733}}
+  #txOvl .modal{background:radial-gradient(1200px 500px at 10% -10%,#2a1b4a 0,transparent 60%),radial-gradient(900px 500px at 110% 0,#0f2a4a 0,transparent 55%),#0d1117;border-color:#3b2a63}
+  .txlogo{display:inline-flex;vertical-align:-4px;margin-right:8px;color:#c4a7ff;filter:drop-shadow(0 0 6px #a371f7)}
+  .txhost{font-size:11px;padding:2px 8px;border-radius:10px;background:#a371f722;color:#c4a7ff;margin-left:6px;vertical-align:2px}
+  .txhero{display:flex;align-items:center;gap:22px;padding:6px 4px 16px;border-bottom:1px solid #30363d88;flex-wrap:wrap}
+  .txorb{position:relative;width:78px;height:78px;perspective:300px;flex-shrink:0}
+  .txorb.sm{width:64px;height:64px;margin:0 auto 12px}
+  .txorb i{position:absolute;inset:0;border-radius:50%;border:2px solid #a371f7aa;transform-style:preserve-3d;animation:txspin 6s linear infinite;box-shadow:0 0 14px #a371f755 inset}
+  .txorb i:nth-child(2){border-color:#58a6ffaa;animation-duration:8s;animation-direction:reverse;--t:60deg}
+  .txorb i:nth-child(3){border-color:#55efc488;animation-duration:10s;--t:120deg}
+  .txorb b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#e9ddff;filter:drop-shadow(0 0 10px #a371f7);animation:txbob 3s ease-in-out infinite}
+  @keyframes txspin{from{transform:rotateY(var(--t,0deg)) rotateX(70deg) rotateZ(0)}to{transform:rotateY(var(--t,0deg)) rotateX(70deg) rotateZ(360deg)}}
+  @keyframes txbob{50%{transform:translateY(-4px)}}
+  .txkpis{display:flex;gap:10px;flex-wrap:wrap;flex:1}
+  .txkpis div{min-width:118px;padding:10px 14px;border-radius:14px;background:linear-gradient(160deg,#ffffff0d,#ffffff03);border:1px solid #ffffff14;backdrop-filter:blur(6px);transition:transform .25s}
+  .txkpis div:hover{transform:translateY(-3px)} .txkpis b{display:block;font-size:21px;background:linear-gradient(90deg,#e9ddff,#9ecbff);-webkit-background-clip:text;color:transparent}
+  .txkpis span{color:var(--mut);font-size:11.5px}
+  .txtabs{display:flex;gap:4px;padding:4px;border-radius:12px;background:#0d1117aa;border:1px solid #30363d}
+  .txtabs span{padding:7px 14px;border-radius:9px;cursor:pointer;color:var(--mut);font-size:13px;transition:all .2s}
+  .txtabs span:hover{color:var(--fg)} .txtabs span.on{background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;box-shadow:0 4px 16px #7c3aed55}
+  .txpane{padding-top:16px;animation:txin .35s ease}
+  @keyframes txin{from{opacity:0;transform:translateY(8px)}}
+  .txmut{color:var(--mut);font-size:12px}
+  .txin{background:#0d1117;border:1px solid #30363d;border-radius:10px;color:var(--fg);padding:9px 12px;font:inherit;width:100%;transition:border-color .2s,box-shadow .2s}
+  .txin:focus{outline:none;border-color:#a371f7;box-shadow:0 0 0 3px #a371f733} .txin.sm{width:200px;padding:4px 8px;display:inline-block}
+  textarea.txin{resize:vertical}
+  .txbtn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:10px;cursor:pointer;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-weight:600;font-size:13px;user-select:none;transition:transform .15s,box-shadow .2s;white-space:nowrap}
+  .txbtn:hover{transform:translateY(-1px);box-shadow:0 6px 18px #7c3aed55} .txbtn.big{padding:13px 24px;font-size:15px;border-radius:12px}
+  .txbtn.ghost{background:#ffffff0a;border:1px solid #30363d;color:var(--fg);font-weight:500} .txbtn.ghost:hover{border-color:#a371f7;box-shadow:none}
+  .txbtn.sm{padding:4px 10px;font-size:12px} .txbtn.danger{background:#f8514922;border:1px solid #f8514966;color:#ff7b72}
+  .txbtn.dis{opacity:.45;pointer-events:none}
+  .txst{display:inline-block;padding:2px 10px;border-radius:20px;font-size:11.5px;border:1px solid #30363d;white-space:nowrap}
+  .txst.attivo{color:#3fb950;border-color:#3fb95066;box-shadow:0 0 10px #3fb95033} .txst.errore{color:#f85149;border-color:#f8514966}
+  .txst.revocato{color:#d29922;border-color:#d2992266} .txst.scaduto,.txst.eliminato{color:var(--mut)}
+  .txst.caricamento,.txst.in_invio,.txst.compressione{color:#c4a7ff;border-color:#a371f766;animation:txpulse 1.6s infinite}
+  .txbar{height:6px;background:#21262d;border-radius:4px;overflow:hidden;margin-top:5px} .txbar.thin{height:3px}
+  .txbar i{display:block;height:100%;background:linear-gradient(90deg,#7c3aed,#58a6ff);background-size:200% 100%;animation:txflow 2s linear infinite;transition:width .5s}
+  @keyframes txflow{to{background-position:-200% 0}}
+  .txtool{display:flex;gap:12px;align-items:center;margin-bottom:12px} .txtool .txin{max-width:420px}
+  .txlist{display:flex;flex-direction:column;gap:8px}
+  .txrow{display:grid;grid-template-columns:42px 1fr 170px 90px 40px;gap:14px;align-items:center;padding:12px 14px;border-radius:14px;cursor:pointer;
+    background:linear-gradient(90deg,color-mix(in srgb,var(--c1) 10%,transparent),#ffffff04 40%);border:1px solid #ffffff10;border-left:3px solid var(--c1);transition:transform .2s,box-shadow .2s}
+  .txrow:hover{transform:translateX(4px);box-shadow:0 6px 24px #0008,-4px 0 18px color-mix(in srgb,var(--c1) 40%,transparent)}
+  .txfi{font-size:24px;text-align:center} .txmain b{word-break:break-all} .txside{text-align:right} .txdl{text-align:center} .txdl b{font-size:18px;display:block} .txdl span{font-size:11px;color:var(--mut)}
+  .txerr{color:#ff7b72;font-size:12px;margin-top:4px} .txerr.big{padding:10px 12px;border-radius:10px;background:#f8514914;border:1px solid #f8514944;margin:10px 0}
+  .txempty{text-align:center;padding:50px 20px;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:12px} .txempty.sm{padding:16px}
+  .txnew{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px}
+  .txdrop{position:relative;display:block;border-radius:20px;cursor:pointer;overflow:hidden;min-height:250px;border:2px dashed #a371f777;
+    background:radial-gradient(420px 220px at 50% 0,#2a1b4a,#0d1117);box-shadow:0 0 0 0 #a371f700,inset 0 0 40px #7c3aed22;animation:txglow 3s ease-in-out infinite;transition:border-color .2s,transform .2s}
+  .txdrop::before{content:"";position:absolute;top:0;bottom:0;width:40%;left:-40%;background:linear-gradient(90deg,transparent,#a371f722,transparent);animation:txsweep 3.5s linear infinite}
+  .txdrop:hover,.txdrop.over{border-color:#a371f7;border-style:solid} .txdrop.over{transform:scale(1.01);box-shadow:0 0 40px #7c3aed66,inset 0 0 60px #7c3aed44}
+  @keyframes txglow{50%{box-shadow:0 0 26px #7c3aed33,inset 0 0 50px #7c3aed33}} @keyframes txsweep{to{left:100%}}
+  .txdropin{position:relative;min-height:246px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:20px;transition:transform .25s}
+  .txdrop:hover .txdropin,.txdrop.over .txdropin{transform:scale(.985)}
+  .txbig{color:#d6c4ff;filter:drop-shadow(0 0 16px #a371f7);animation:txbob 2.6s ease-in-out infinite;font-size:42px}
+  .txfloat i{position:absolute;bottom:-10px;width:6px;height:6px;border-radius:50%;background:#a371f7;opacity:0;animation:txup 4s linear infinite}
+  .txfloat i:nth-child(1){left:15%} .txfloat i:nth-child(2){left:35%;animation-delay:1s;background:#58a6ff} .txfloat i:nth-child(3){left:55%;animation-delay:2s}
+  .txfloat i:nth-child(4){left:75%;animation-delay:.5s;background:#55efc4} .txfloat i:nth-child(5){left:88%;animation-delay:2.6s}
+  @keyframes txup{0%{transform:translateY(0);opacity:0}15%{opacity:.9}100%{transform:translateY(-250px);opacity:0}}
+  .txdrop.rep{cursor:default}
+  .txfl{margin-top:12px;border:1px solid #30363d;border-radius:14px;overflow:hidden} .txflh{display:flex;gap:12px;align-items:center;padding:10px 12px;background:#ffffff08;flex-wrap:wrap}
+  .txzip{font-size:12.5px;color:#c4a7ff} .txfls{max-height:180px;overflow:auto}
+  .txfls div{display:grid;grid-template-columns:1fr auto 20px;gap:10px;padding:6px 12px;border-top:1px solid #21262d;font-size:12.5px;animation:txin .3s} .txfls i{cursor:pointer;color:var(--mut);font-style:normal} .txfls i:hover{color:#ff7b72}
+  .txfls span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .txlbl{font-size:12.5px;color:#c9d1d9;margin:12px 0 6px;font-weight:600} .txlbl .txmut{font-weight:400}
+  .txchips{display:flex;gap:6px;flex-wrap:wrap} .txchip{padding:6px 12px;border-radius:20px;border:1px solid #30363d;cursor:pointer;font-size:12.5px;transition:all .2s;background:#0d1117}
+  .txchip:hover{border-color:#a371f7} .txchip.on{background:linear-gradient(135deg,#7c3aed,#2563eb);border-color:transparent;color:#fff;box-shadow:0 3px 12px #7c3aed55}
+  .txpvpick{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+  .txpvc{padding:10px 12px;border-radius:12px;border:1px solid #30363d;cursor:pointer;display:flex;flex-direction:column;gap:2px;transition:all .2s;background:#0d1117}
+  .txpvc small{color:var(--mut);font-size:11px} .txpvc:hover{border-color:var(--c1)}
+  .txpvc.on{border-color:var(--c1);background:linear-gradient(135deg,color-mix(in srgb,var(--c1) 30%,#0d1117),#0d1117);box-shadow:0 0 18px color-mix(in srgb,var(--c1) 45%,transparent)}
+  .txpw{display:flex;gap:6px}
+  .txrcchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px} .txrcc{font-size:12px;padding:3px 10px;border-radius:20px;border:1px solid #30363d}
+  .txrcc.ok{color:#3fb950;border-color:#3fb95055} .txrcc.bad{color:#ff7b72;border-color:#f8514966;background:#f8514912} .txrcc.warn{color:#d29922;border-color:#d2992266} .txrcc.mut{color:var(--mut)}
+  .txgo{display:flex;gap:10px;align-items:center;margin-top:18px}
+  .txup{display:flex;gap:18px;align-items:center;margin-top:16px;padding:14px;border-radius:16px;background:#ffffff08;border:1px solid #a371f744;animation:txin .3s}
+  .txring{width:130px;height:130px;filter:drop-shadow(0 0 12px #7c3aed66)} .txring text{fill:#e6edf3;font-size:26px;font-weight:700} .txringp{transition:stroke-dashoffset .6s}
+  .txupi{flex:1;min-width:0} .txupi b{word-break:break-all} .txspark{width:100%;height:40px;margin:6px 0}
+  .txsteps{display:flex;gap:6px;flex-wrap:wrap} .txsteps span{font-size:11.5px;padding:3px 10px;border-radius:20px;border:1px solid #30363d;color:var(--mut)}
+  .txsteps span.done{color:#3fb950;border-color:#3fb95055} .txsteps span.on{color:#fff;border-color:#a371f7;background:#a371f733;animation:txpulse 1.4s infinite}
+  .txdone{position:relative;margin-top:12px;padding:16px;border-radius:16px;background:linear-gradient(135deg,#3fb9501a,#58a6ff12);border:1px solid #3fb95055;overflow:hidden}
+  .txdone b{color:#3fb950;font-size:16px} .txburst{position:absolute;inset:0;background:radial-gradient(circle,#3fb95055 0,transparent 60%);animation:txburst 1.2s ease-out forwards;pointer-events:none}
+  @keyframes txburst{from{transform:scale(.2);opacity:1}to{transform:scale(2.4);opacity:0}}
+  .txlink{display:flex;gap:8px;align-items:center;margin:10px 0} .txlink code{flex:1;padding:9px 12px;border:1px solid #30363d;border-radius:10px;background:#0d1117;word-break:break-all;font-size:12px;color:#c4a7ff}
+  .txdhead{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:linear-gradient(90deg,color-mix(in srgb,var(--c1) 22%,transparent),transparent);border-left:3px solid var(--c1)}
+  .txdhead>div{flex:1;min-width:0} .txdhead b{font-size:17px;word-break:break-all}
+  .txtl{display:flex;margin:16px 0 6px;overflow-x:auto;padding-bottom:4px}
+  .txtl div{flex:1;min-width:140px;position:relative;padding-top:18px;font-size:12px}
+  .txtl div::before{content:"";position:absolute;top:6px;left:0;right:0;height:2px;background:#30363d} .txtl div.done::before{background:linear-gradient(90deg,#7c3aed,#58a6ff)}
+  .txtl i{position:absolute;top:0;left:0;width:14px;height:14px;border-radius:50%;background:#0d1117;border:2px solid #30363d;z-index:1}
+  .txtl div.done i{border-color:#a371f7;background:#a371f7;box-shadow:0 0 10px #a371f7} .txtl b{display:block;color:#c9d1d9;font-weight:600} .txtl span{color:var(--mut)}
+  .txgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:14px 0}
+  .txgrid div{padding:10px 12px;border-radius:12px;background:#ffffff06;border:1px solid #ffffff10} .txgrid span{display:block;color:var(--mut);font-size:11.5px} .txgrid small{font-size:10.5px;word-break:break-all;font-weight:400}
+  .txmsg{white-space:pre-wrap;padding:10px 12px;border-left:3px solid #a371f7;background:#a371f70d;border-radius:8px;margin-bottom:12px;font-size:13px}
+  .txacts{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 18px}
+  .txh{font-weight:600;margin:16px 0 8px;display:flex;gap:10px;align-items:baseline}
+  .txrcl{display:flex;flex-direction:column;gap:6px} .txrc{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:10px;background:#ffffff06;border:1px solid #ffffff0d;flex-wrap:wrap}
+  .txrc .dot{width:9px;height:9px;border-radius:50%;background:#484f58} .txrc .dot.ok{background:#3fb950;box-shadow:0 0 8px #3fb950} .txrc .dot.warn{background:#d29922} .txrc .dot.bad{background:#f85149}
+  .txrca{margin-left:auto;display:flex;gap:6px}
+  .txtab{width:100%;border-collapse:collapse;font-size:12.5px} .txtab th{color:var(--mut);font-weight:500;text-align:left;padding:6px 8px;border-bottom:1px solid #30363d}
+  .txtab td{padding:7px 8px;border-bottom:1px solid #21262d}
+  .txpvs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;perspective:900px}
+  .txpv{--rx:0deg;--ry:0deg;transform:rotateX(var(--rx)) rotateY(var(--ry));transition:transform .15s;transform-style:preserve-3d;border-radius:18px;padding:2px;background:linear-gradient(135deg,var(--c1),var(--c2),#ffffff22)}
+  .txpv:hover{box-shadow:0 20px 50px #000a,0 0 40px color-mix(in srgb,var(--c1) 35%,transparent)}
+  .txpvin{border-radius:16px;padding:18px;background:radial-gradient(300px 160px at 0 0,color-mix(in srgb,var(--c1) 25%,transparent),#0d1117 70%);height:100%}
+  .txpvh{display:flex;justify-content:space-between;align-items:center} .txpvh b{font-size:17px}
+  .txpvin p{color:#c9d1d9;font-size:12.5px;min-height:48px} .txpvin ul{list-style:none;padding:0;margin:0} .txpvin li{display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #ffffff12;font-size:12.5px} .txpvin li span{color:var(--mut)}
+  .txnote{margin-top:16px;color:var(--mut);font-size:12.5px}
+  .txcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+  .txcard{padding:14px;border-radius:16px;background:linear-gradient(160deg,#ffffff0a,#ffffff03);border:1px solid #ffffff12;animation:txin .4s both} .txcard.w2{grid-column:span 2}
+  .txcard .txh{margin-top:0}
+  .txchart{width:100%;height:auto} .txchart text{fill:#8b949e;font-size:10px} .txline{stroke-dasharray:1000;stroke-dashoffset:1000;animation:txdraw 1.6s ease forwards;filter:drop-shadow(0 0 6px currentColor)}
+  .txfill{opacity:0;animation:txfade 1s .6s forwards} @keyframes txdraw{to{stroke-dashoffset:0}} @keyframes txfade{to{opacity:1}}
+  .txdon{display:flex;gap:12px;align-items:center} .txdon text{fill:#8b949e;font-size:11px} .txdon text.big{fill:#e6edf3;font-size:24px;font-weight:700}
+  .txarc{stroke-dasharray:400;stroke-dashoffset:400;animation:txdraw 1.2s ease forwards}
+  .txleg div{font-size:12px;display:flex;gap:6px;align-items:center;margin:3px 0} .txleg i{width:9px;height:9px;border-radius:2px}
+  .txfun{display:grid;grid-template-columns:70px 1fr 44px;gap:8px;align-items:center;font-size:12px;margin:6px 0} .txfun .txbar{margin:0;height:8px} .txfun b{text-align:right}
+  .txsp{margin-bottom:10px}
+  @media (max-width:1100px){.txnew{grid-template-columns:1fr}.txcards{grid-template-columns:1fr}.txcard.w2{grid-column:auto}.txrow{grid-template-columns:32px 1fr 110px}.txdl,.txrow>div:last-child{display:none}}
   .modal.dockdash .dsub{color:var(--mut);font-size:12px;font-family:ui-monospace,Menlo,monospace}
   .dockbody{padding:16px 18px 22px;overflow:auto}
   .dload{padding:40px 12px;text-align:center;color:var(--mut)}
@@ -1149,6 +1269,14 @@
   <div class="modal dockdash">
     <div class="mhead"><b id="mailTitle">Mail</b><span class="dsub" id="mailSub"></span><span class="x" data-mailx>✕</span></div>
     <div class="dockbody" id="mailBody"></div>
+  </div>
+</div>
+
+<!-- modale Trasferimenti: tutta la gestione (nuovo invio, storico, download, provider) -->
+<div class="ovl" id="txOvl" onclick="if(event.target===this)closeTx()">
+  <div class="modal dockdash">
+    <div class="mhead"><b id="txTitle">Trasferimenti</b><span class="dsub" id="txSub"></span><span class="x" data-txx>✕</span></div>
+    <div class="dockbody" id="txBody"></div>
   </div>
 </div>
 
@@ -1831,6 +1959,347 @@ function enhPill(name){
 const SCAN_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" aria-label="Status">
   <path d="M12 2.5l7 2.6v5.4c0 4.6-3 8.3-7 9.5-4-1.2-7-4.9-7-9.5V5.1z" fill="none" stroke="#58a6ff" stroke-width="1.7" stroke-linejoin="round"/>
   <path d="M8.7 12l2.3 2.3 4.3-4.5" fill="none" stroke="#58a6ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+// ---------------------------------------------------------------- Trasferimenti
+function TX_ICON(px){ return `<svg viewBox="0 0 24 24" width="${px}" height="${px}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Trasferimenti" style="flex-shrink:0"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 9.5"/><path d="M12 12v9"/><path d="m8.5 15.5 3.5-3.5 3.5 3.5"/></svg>`; }
+function txBtn(name){
+  if(!ME||!ME.tx_host||ME.tx_host!==name) return "";
+  const busy=TX&&TX.items.some(x=>["caricamento","compressione","in_invio"].includes(x.status));
+  return `<span class="iconbtn tx ${busy?'busy':''}" data-txdash="${escapeHtml(name)}" title="Trasferimenti di file grandi — apri gestione">${TX_ICON(16)}</span>`;
+}
+let TX=null, TXS=null, txTab="list", txSelId=null, txDet=null, txTimer=null, txUp=null, txReport=null, txFiles=[], txRc={}, txRcT=null, txFilter="";
+const TX_ST={caricamento:"caricamento",compressione:"compressione ZIP",in_invio:"invio al provider",attivo:"attivo",errore:"errore",revocato:"revocato",scaduto:"scaduto",eliminato:"eliminato"};
+const TX_PC={minio:["#c72e49","#ff6b81"],dropbox:["#0061fe","#56a3ff"],transfernow:["#00b894","#55efc4"]};
+const TX_PD={minio:"Storage S3 nostro su GP05: i file non escono mai dalla flotta, tracciamento completo dal portale.",dropbox:"App Dropbox dedicata: cartella privata dell'app, il link reale non esce mai.",transfernow:"Servizio europeo per file enormi (fino a 5 TB), region UE e conteggio download del provider."};
+const TX_KEEP={0:"subito",1:"1 giorno",3:"3 giorni",7:"7 giorni",14:"14 giorni",30:"30 giorni",60:"60 giorni",90:"90 giorni"};
+function txB(n){ if(n==null) return "—"; const u=["B","KB","MB","GB","TB"]; let i=0; n=+n; while(n>=1024&&i<4){ n/=1024; i++; } return (i?n.toFixed(n<10?2:1):n)+" "+u[i]; }
+function txDur(ms){ if(ms==null) return "—"; const s=Math.round(ms/1000); return s<60?s+" s":s<3600?Math.floor(s/60)+" min "+(s%60)+" s":Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min"; }
+function txRel(ts){ if(!ts) return "—"; const d=ts-Date.now()/1000, a=Math.abs(d); const t=a<3600?Math.round(a/60)+" min":a<86400?Math.round(a/3600)+" h":Math.round(a/86400)+" gg"; return d>0?"tra "+t:t+" fa"; }
+function txProv(id){ return ((TX&&TX.providers)||[]).find(p=>p.id===id)||{id,label:id,caps:{}}; }
+function txLink(x){ return TX&&TX.portal?TX.portal+"/t/"+x.token:""; }
+function txCol(id){ return (TX_PC[id]||["#7c3aed","#a78bfa"]); }
+function openTx(tab, report){
+  txTab=tab||(txUp?"new":"list"); txSelId=null; txReport=report||null;
+  document.getElementById("txOvl").classList.add("on");
+  document.getElementById("txTitle").innerHTML=`<span class="txlogo">${TX_ICON(18)}</span>Trasferimenti${ME&&ME.tx_host?` <span class="txhost">${escapeHtml(ME.tx_host)}</span>`:""}`;
+  document.getElementById("txBody").innerHTML=""; txLoad();
+  clearInterval(txTimer); txTimer=setInterval(()=>{ if(txTab!=="new"||txUp) txLoad(); },4000);
+}
+function closeTx(){ document.getElementById("txOvl").classList.remove("on"); clearInterval(txTimer); txTimer=null; }
+async function txLoad(){
+  try{ const r=await fetch("/api/transfers"); if(r.status===401) return gotoLogin(); TX=await r.json(); }catch(e){ return; }
+  if(txSelId){ try{ const r=await fetch("/api/transfers/detail?id="+encodeURIComponent(txSelId)); txDet=r.ok?await r.json():null; }catch(e){} }
+  if(txTab==="stats"){ try{ TXS=await (await fetch("/api/transfers/stats")).json(); }catch(e){} }
+  txRender();
+}
+function txHero(){
+  const st=TX.stats||{}, busy=TX.items.filter(x=>["caricamento","compressione","in_invio"].includes(x.status)).length;
+  return `<div class="txhero"><div class="txorb"><i></i><i></i><i></i><b>${TX_ICON(26)}</b></div>
+    <div class="txkpis">
+      <div><b data-cnt="${st.active||0}">${st.active||0}</b><span>link attivi</span></div>
+      <div><b>${txB(st.stored)}</b><span>in giacenza</span></div>
+      <div><b data-cnt="${st.downloads_30d||0}">${st.downloads_30d||0}</b><span>download · 30 gg</span></div>
+      <div><b>${txB(st.bytes_30d)}</b><span>scaricati · 30 gg</span></div>
+      <div><b>${busy}</b><span>in lavorazione</span></div>
+    </div>
+    <div class="txtabs">${[["list","Storico"],["new","Nuovo invio"],["stats","Analisi"],["prov","Provider"]].map(([k,l])=>`<span class="${txTab===k&&!txSelId?'on':''}" data-txtab="${k}">${l}</span>`).join("")}</div></div>`;
+}
+function txRender(){
+  const b=document.getElementById("txBody"); if(!b||!TX) return;
+  const st=TX.stats||{};
+  document.getElementById("txSub").textContent=`${TX.portal?TX.portal.replace(/^https?:\/\//,""):"portale non configurato"} · ${st.active||0} attivi`;
+  if(txTab==="new"&&!txSelId&&document.getElementById("txForm")){ txUpRender(); txHeroOnly(); return; }
+  let h=txHero()+`<div class="txpane">`;
+  if(txSelId) h+=txDetailHtml();
+  else if(txTab==="new") h+=txNewHtml();
+  else if(txTab==="prov") h+=txProvHtml();
+  else if(txTab==="stats") h+=txStatsHtml();
+  else h+=txListHtml();
+  h+=`</div>`; if(h===b._last) return; b._last=h; b.innerHTML=h;
+  if(txTab==="new"&&!txSelId){ txFilesRender(); txUpRender(); txRcRender(); }
+}
+function txHeroOnly(){ const o=document.querySelector("#txBody .txhero"); if(o){ const t=document.createElement("div"); t.innerHTML=txHero(); o.replaceWith(t.firstElementChild); } }
+function txPhase(x){
+  const p=x.status==="caricamento"?x.received:x.sent, pct=x.size?Math.min(100,Math.round(100*p/x.size)):0;
+  if(!["caricamento","compressione","in_invio"].includes(x.status)) return "";
+  return `<div class="txbar"><i style="width:${pct}%"></i></div><span class="txmut">${pct}% · ${x.status==="caricamento"?"sul monitor":x.status==="compressione"?"ZIP":"al provider"}</span>`;
+}
+function txListHtml(){
+  if(!TX.items.length) return `<div class="txempty"><div class="txorb sm"><i></i><i></i><i></i><b>${TX_ICON(22)}</b></div>Nessun trasferimento ancora.<span class="txbtn" data-txtab="new">⇪ Nuovo invio</span></div>`;
+  const q=txFilter.toLowerCase(), items=TX.items.filter(x=>!q||(x.name+" "+(x.recipients||"")+" "+x.provider+" "+x.status).toLowerCase().includes(q));
+  let h=`<div class="txtool"><input class="txin" id="txQ" placeholder="Cerca file, destinatario, provider, stato…" value="${escapeHtml(txFilter)}"><span class="txmut">${items.length} di ${TX.items.length}</span></div><div class="txlist">`;
+  for(const x of items){
+    const [c1,c2]=txCol(x.provider), pct=x.max_downloads?Math.min(100,Math.round(100*(x.downloads||0)/x.max_downloads)):null;
+    h+=`<div class="txrow" data-txsel="${x.id}" style="--c1:${c1};--c2:${c2}">
+      <div class="txfi">${x.files||x.orig_size?"🗜":"📄"}</div>
+      <div class="txmain"><b>${escapeHtml(x.name)}</b>${x.has_password?' <span title="protetto da password">🔒</span>':''}
+        <div class="txmut">${txB(x.size)}${x.orig_size&&x.orig_size!==x.size?` (da ${txB(x.orig_size)})`:""} · ${escapeHtml(txProv(x.provider).label)} · ${fmtT(x.created)} · ${escapeHtml(x.created_by||"")}${x.recipients?` · → ${escapeHtml(x.recipients.length>60?x.recipients.slice(0,60)+"…":x.recipients)}`:""}</div>
+        ${txPhase(x)}${x.status==="errore"&&x.error?`<div class="txerr">${escapeHtml(x.error.slice(0,160))}</div>`:""}</div>
+      <div class="txside"><span class="txst ${x.status}">${TX_ST[x.status]||x.status}</span>
+        <div class="txmut">${x.status==="attivo"?"scade "+txRel(x.expires):x.purged_ts?"rimosso "+txRel(x.purged_ts):x.purge_at&&["scaduto","revocato"].includes(x.status)?"cancellazione "+txRel(x.purge_at):""}</div></div>
+      <div class="txdl"><b>${x.downloads||0}</b><span>${x.max_downloads?"di "+x.max_downloads:"download"}</span>${pct!=null?`<div class="txbar thin"><i style="width:${pct}%"></i></div>`:""}</div>
+      <div>${x.status==="attivo"&&TX.portal?`<span class="txbtn ghost" data-txcopy="${x.id}" title="Copia il link pubblico">⧉</span>`:""}</div></div>`;
+  }
+  return h+`</div>`;
+}
+function txTimeline(x){
+  const now=Date.now()/1000, steps=[
+    ["Creato",x.created,true],["Caricato sul monitor",x.upload_ms!=null?x.created+Math.round(x.upload_ms/1000):null,x.upload_ms!=null],
+    x.zip_ms!=null?["ZIP creato · "+txDur(x.zip_ms),null,true]:null,
+    ["Sul provider · "+txDur(x.provider_ms),null,x.provider_ms!=null],
+    [x.status==="revocato"?"Revocato":"Scadenza link",x.status==="revocato"?x.revoked_ts:x.expires,x.status==="revocato"||x.expires<now],
+    ["Cancellazione dal provider",x.purged_ts||x.purge_at,!!x.purged_ts]].filter(Boolean);
+  return `<div class="txtl">${steps.map(([l,ts,done])=>`<div class="${done?'done':''}"><i></i><b>${l}</b><span>${ts?fmtT(ts)+" · "+txRel(ts):""}</span></div>`).join("")}</div>`;
+}
+function txDetailHtml(){
+  if(!txDet||!txDet.item) return `<div class="txempty">caricamento…</div>`;
+  const x=txDet.item, p=txProv(x.provider), op=canOp(), adm=ME&&ME.role==="admin", link=txLink(x), [c1,c2]=txCol(x.provider);
+  const g=(l,v)=>`<div><span>${l}</span><b>${v}</b></div>`;
+  const where=x.purged_ts?"file rimosso da tutti i sistemi":["caricamento","compressione"].includes(x.status)?"appoggio temporaneo sul monitor":x.status==="in_invio"?"monitor → "+p.label:p.label+(p.caps.data_in_fleet?" (nella flotta)":" (esterno, region UE)");
+  let h=`<div class="txdhead" style="--c1:${c1};--c2:${c2}"><span class="txbtn ghost" data-txback>←</span><div><b>${escapeHtml(x.name)}</b><div class="txmut">${txB(x.size)} · ${escapeHtml(p.label)} · ${escapeHtml(x.source||"upload")}</div></div><span class="txst ${x.status}">${TX_ST[x.status]||x.status}</span></div>`;
+  if(link&&!x.purged_ts) h+=`<div class="txlink"><code>${escapeHtml(link)}</code><span class="txbtn" data-txcopy="${x.id}">⧉ copia link</span></div>`;
+  h+=txTimeline(x);
+  h+=`<div class="txgrid">${g("Dove si trova",where)}${g("Permanenza dopo la scadenza",TX_KEEP[x.retention_days]||((x.retention_days??TX.purge_days)+" giorni"))}
+    ${g("Download",(x.downloads||0)+(x.max_downloads?" su "+x.max_downloads:" · nessun limite"))}${g("Scaricati",txB(x.bytes_served))}
+    ${g("Upload sul monitor",txDur(x.upload_ms))}${g("Invio al provider",txDur(x.provider_ms))}${g("Password",x.has_password?"sì 🔒":"no")}
+    ${x.provider_downloads!=null?g("Contati dal provider",x.provider_downloads):""}${x.sha256?g("SHA-256",`<small>${x.sha256}</small>`):""}</div>`;
+  if(x.error) h+=`<div class="txerr big">${escapeHtml(x.error)}</div>`;
+  if(x.message) h+=`<div class="txmsg">${escapeHtml(x.message)}</div>`;
+  if(op){
+    h+=`<div class="txacts">`;
+    if(x.status==="attivo") h+=`<span class="txbtn ghost" data-txact="revoke">⛔ revoca</span>`;
+    if((x.status==="revocato"||x.status==="scaduto")&&!x.purged_ts) h+=`<span class="txbtn ghost" data-txact="reactivate">↺ riattiva</span>`;
+    if(!x.purged_ts&&!["errore","caricamento","compressione"].includes(x.status)) h+=`<span class="txbtn ghost" data-txact="extend">⏱ proroga</span><span class="txbtn ghost" data-txact="limits">⇣ limite download</span><span class="txbtn ghost" data-txact="password">🔒 password</span><span class="txbtn ghost" data-txact="retention">🗓 permanenza</span>`;
+    if(x.status==="errore"&&!x.purged_ts) h+=`<span class="txbtn" data-txact="retry">↻ riprova invio</span>`;
+    if(adm&&!x.purged_ts) h+=`<span class="txbtn danger" data-txact="delete">🗑 elimina ora</span>`;
+    h+=`</div>`;
+  }
+  const rc=txDet.recipients||[];
+  if(rc.length){
+    h+=`<div class="txh">Destinatari <span class="txmut">${rc.filter(r=>r.first_dl_ts).length} su ${rc.length} hanno scaricato</span></div><div class="txrcl">`+rc.map(r=>{
+      const s=r.first_dl_ts?["ok","scaricato "+txRel(r.first_dl_ts)]:r.opened_ts?["warn","aperto "+txRel(r.opened_ts)]:r.sent_ts?["mut","mail inviata "+txRel(r.sent_ts)]:r.send_error?["bad","mail non inviata: "+r.send_error]:["mut",TX.smtp?"in invio…":"mail non configurata: copia il link"];
+      return `<div class="txrc"><span class="dot ${s[0]}"></span><b>${escapeHtml(r.email)}</b><span class="txmut">${escapeHtml(s[1])}${r.downloads?` · ${r.downloads} download · ${escapeHtml(r.last_ip||"")}`:""}</span>
+        <span class="txrca">${r.link?`<span class="txbtn ghost sm" data-txrcopy="${escapeHtml(r.link)}">⧉ link</span>`:""}${op&&TX.smtp&&x.status==="attivo"?`<span class="txbtn ghost sm" data-txresend="${r.id}">✉ reinvia</span>`:""}</span></div>`;}).join("")+`</div>`;
+  }
+  const d=txDet.downloads||[];
+  h+=`<div class="txh">Registro accessi <span class="txmut">${d.length}</span></div>`;
+  if(!d.length) return h+`<div class="txempty sm">Nessun accesso finora.</div>`;
+  h+=`<table class="txtab"><tr><th>Quando</th><th>Chi</th><th>IP</th><th>Esito</th><th>Byte</th><th>Durata</th><th>Browser</th></tr>`+d.map(r=>`<tr><td>${fmtT(r.ts)}</td><td>${escapeHtml(r.recipient||"link generale")}</td><td>${escapeHtml(r.ip||"")}</td><td><span class="txst ${r.complete?'attivo':/errat|errore|interrott/.test(r.status)?'errore':''}">${escapeHtml(r.status)}</span>${r.range_start?` <span class="txmut">da ${txB(r.range_start)}</span>`:""}</td><td>${txB(r.bytes)}</td><td>${txDur(r.duration_ms)}</td><td title="${escapeHtml(r.ua||"")}">${escapeHtml(uaShort(r.ua))}</td></tr>`).join("")+`</table>`;
+  return h;
+}
+function txProvHtml(){
+  return `<div class="txpvs">`+TX.providers.map(p=>{ const [c1,c2]=txCol(p.id);
+    return `<div class="txpv" style="--c1:${c1};--c2:${c2}"><div class="txpvin"><div class="txpvh"><b>${escapeHtml(p.label)}</b>${p.configured?'<span class="txst attivo">pronto</span>':'<span class="txst errore">manca la chiave</span>'}</div>
+      <p>${TX_PD[p.id]||""}</p><ul><li><span>File massimo</span><b>${p.caps.max_size_gb?p.caps.max_size_gb+" GB":"limite del disco"}</b></li>
+      <li><span>Dati nella flotta</span><b>${p.caps.data_in_fleet?"sì":"no"}</b></li><li><span>Limiti e password</span><b>dal nostro portale</b></li>
+      <li><span>Conteggio download</span><b>portale${p.caps.native_tracking?" + provider":""}</b></li></ul></div></div>`; }).join("")+
+    `</div><div class="txnote">Tutti i link passano da <b>${escapeHtml(TX.portal||"(portale non configurato)")}</b>: il link del provider non esce mai e ogni accesso viene registrato. Spazio libero per l'appoggio sul monitor: <b>${txB(TX.free)}</b>.</div>`;
+}
+function txArea(days,key,col,fmt){
+  const W=560,H=150,P=24,L=52, v=days.map(d=>d[key]), mx=Math.max(1,...v), n=v.length;
+  const pts=v.map((y,i)=>[L+i*(W-L-P)/(n-1),H-P-(H-2*P)*y/mx]);
+  const line=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+","+p[1].toFixed(1)).join("");
+  const id="g"+key;
+  return `<svg viewBox="0 0 ${W} ${H}" class="txchart"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".55"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    ${[0,.5,1].map(f=>`<line x1="${L}" x2="${W-P}" y1="${H-P-(H-2*P)*f}" y2="${H-P-(H-2*P)*f}" stroke="#30363d" stroke-dasharray="3 4"/><text x="${L-6}" y="${H-P-(H-2*P)*f+4}" text-anchor="end">${fmt(mx*f)}</text>`).join("")}
+    <path d="${line}L${W-P},${H-P}L${L},${H-P}Z" fill="url(#${id})" class="txfill"/><path d="${line}" fill="none" stroke="${col}" stroke-width="2.4" class="txline" pathLength="1000"/>
+    ${pts.map((p,i)=>v[i]?`<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${col}"><title>${days[i].day}: ${fmt(v[i])}</title></circle>`:"").join("")}
+    <text x="${L}" y="${H-6}">${days[0].day.slice(5)}</text><text x="${W-P}" y="${H-6}" text-anchor="end">oggi</text></svg>`;
+}
+function txDonut(parts){
+  const tot=parts.reduce((a,p)=>a+p[1],0)||1; let a0=-Math.PI/2, s="";
+  for(const [l,v,c] of parts){ if(!v) continue; const a1=a0+2*Math.PI*v/tot, big=a1-a0>Math.PI?1:0, r=54, cx=70, cy=70;
+    s+=`<path d="M${cx+r*Math.cos(a0)},${cy+r*Math.sin(a0)}A${r},${r} 0 ${big} 1 ${cx+r*Math.cos(a1-1e-4)},${cy+r*Math.sin(a1-1e-4)}" stroke="${c}" stroke-width="16" fill="none" class="txarc" pathLength="400"><title>${l}: ${v}</title></path>`; a0=a1; }
+  return `<svg viewBox="0 0 140 140" width="140" height="140"><circle cx="70" cy="70" r="54" stroke="#21262d" stroke-width="16" fill="none"/>${s}<text x="70" y="68" text-anchor="middle" class="big">${tot===1&&!parts.some(p=>p[1])?0:tot}</text><text x="70" y="86" text-anchor="middle">invii</text></svg>`;
+}
+function txStatsHtml(){
+  if(!TXS) return `<div class="txempty">calcolo…</div>`;
+  const S=TXS, sc={attivo:"#3fb950",scaduto:"#8b949e",revocato:"#d29922",eliminato:"#484f58",errore:"#f85149",caricamento:"#a371f7",in_invio:"#58a6ff",compressione:"#a371f7"};
+  const tr=S.recipients.reduce((a,r)=>[a[0]+r.sent,a[1]+r.opened,a[2]+r.downloaded],[0,0,0]);
+  const fun=(l,v,m)=>`<div class="txfun"><span>${l}</span><div class="txbar"><i style="width:${m?Math.round(100*v/m):0}%"></i></div><b>${v}</b></div>`;
+  const mxp=Math.max(1,...S.providers.map(p=>Math.max(p.mbps_provider||0,p.mbps_upload||0)));
+  return `<div class="txcards">
+    <div class="txcard w2"><div class="txh">Byte scaricati al giorno <span class="txmut">30 giorni</span></div>${txArea(S.days,"dl_bytes","#a371f7",txB)}</div>
+    <div class="txcard"><div class="txh">Stato degli invii</div><div class="txdon">${txDonut(Object.entries(S.status).map(([k,v])=>[TX_ST[k]||k,v,sc[k]||"#58a6ff"]))}
+      <div class="txleg">${Object.entries(S.status).map(([k,v])=>`<div><i style="background:${sc[k]||'#58a6ff'}"></i>${TX_ST[k]||k} <b>${v}</b></div>`).join("")}</div></div></div>
+    <div class="txcard w2"><div class="txh">Volumi inviati al giorno</div>${txArea(S.days,"up_bytes","#58a6ff",txB)}</div>
+    <div class="txcard"><div class="txh">Destinatari</div>${fun("link inviati",tr[0],tr[0])}${fun("aperti",tr[1],tr[0])}${fun("scaricati",tr[2],tr[0])}
+      <div class="txmut" style="margin-top:10px">Tentativi: ${S.attempts.total} · completati ${S.attempts.complete} · password errate ${S.attempts.bad_password}</div></div>
+    <div class="txcard"><div class="txh">Velocità per provider <span class="txmut">MB/s</span></div>${S.providers.map(p=>`<div class="txsp"><b>${escapeHtml(txProv(p.provider).label)}</b>
+      <div class="txfun"><span>monitor</span><div class="txbar"><i style="width:${Math.round(100*(p.mbps_upload||0)/mxp)}%"></i></div><b>${p.mbps_upload??"—"}</b></div>
+      <div class="txfun"><span>provider</span><div class="txbar"><i style="width:${Math.round(100*(p.mbps_provider||0)/mxp)}%;background:${txCol(p.provider)[0]}"></i></div><b>${p.mbps_provider??"—"}</b></div>
+      <div class="txmut">${p.n} invii · ${txB(p.bytes)} · ${p.downloads} download</div></div>`).join("")||'<div class="txmut">nessun dato</div>'}</div>
+    <div class="txcard"><div class="txh">IP che scaricano di più</div>${S.ips.length?`<table class="txtab">${S.ips.map(r=>`<tr><td>${escapeHtml(r.ip)}</td><td>${r.n}</td><td>${txB(r.bytes)}</td><td class="txmut">${txRel(r.last)}</td></tr>`).join("")}</table>`:'<div class="txmut">nessun download</div>'}</div>
+    <div class="txcard"><div class="txh">Destinatari più attivi</div>${S.recipients.length?`<table class="txtab">${S.recipients.map(r=>`<tr><td>${escapeHtml(r.email)}</td><td>${r.sent} inviati</td><td>${r.downloaded} scaricati</td></tr>`).join("")}</table>`:'<div class="txmut">nessun destinatario</div>'}</div></div>`;
+}
+function txChips(id,vals,cur,lab){ return `<div class="txchips" data-txchips="${id}">${vals.map(v=>`<span class="txchip ${String(v)===String(cur)?'on':''}" data-v="${v}">${lab(v)}</span>`).join("")}</div>`; }
+function txNewHtml(){
+  if(!canOp()) return `<div class="txempty">Solo admin e operatori possono inviare file.</div>`;
+  const pv=TX.providers.filter(p=>p.configured);
+  if(!pv.length) return `<div class="txempty">Nessun provider configurato.</div>`;
+  return `<div class="txnew" id="txForm">
+    <div class="txleft">
+      ${txReport?`<div class="txdrop rep"><div class="txdropin"><div class="txbig">📑</div><b>Report AI #${txReport} in PDF</b><span class="txmut">il PDF viene generato e caricato dal monitor</span><span class="txbtn ghost sm" data-txnorep>usa altri file</span></div></div>`:
+      `<label class="txdrop" id="txDrop"><input type="file" id="txFile" multiple hidden><div class="txdropin"><div class="txfloat"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="txbig">${TX_ICON(46)}</div><b>Trascina qui file o cartelle</b><span class="txmut">oppure clicca per sceglierli · più file vengono uniti in un unico ZIP</span>
+        <span class="txbtn ghost sm" data-txdir>📁 scegli una cartella</span><input type="file" id="txDir" webkitdirectory hidden></div></label>
+      <div id="txFl"></div>`}
+      <div id="txUpBox"></div>
+    </div>
+    <div class="txright">
+      <div class="txlbl">Provider</div><div class="txpvpick">${pv.map((p,i)=>{ const [c1,c2]=txCol(p.id); return `<span class="txpvc ${i===0?'on':''}" data-txpv="${p.id}" style="--c1:${c1};--c2:${c2}"><b>${escapeHtml(p.label)}</b><small>${p.caps.data_in_fleet?"resta nella flotta":p.caps.max_size_gb?"fino a "+p.caps.max_size_gb+" GB":"file enormi"}</small></span>`; }).join("")}</div>
+      <div class="txlbl">Il link scade tra</div>${txChips("days",[1,3,7,14,30,90],7,v=>v+(v===1?" giorno":" giorni"))}
+      <div class="txlbl">Download consentiti</div>${txChips("max",[0,1,3,5,10,50],txReport?3:0,v=>v?v:"∞")}
+      <div class="txlbl">Dopo la scadenza il file resta per</div>${txChips("keep",TX.retention_choices||[0,7,30],7,v=>TX_KEEP[v]||v+" gg")}
+      <div class="txlbl">Password <span class="txmut">facoltativa, da comunicare su un altro canale</span></div>
+      <div class="txpw"><input class="txin" id="txPw" type="password" autocomplete="new-password" placeholder="almeno 8 caratteri"><span class="txbtn ghost sm" data-txeye>👁</span><span class="txbtn ghost sm" data-txgenpw>genera</span></div>
+      <div class="txlbl">Destinatari <span class="txmut">${TX.smtp?"ognuno riceve via mail un link personale":"verranno creati link personali da copiare"}</span></div>
+      <textarea class="txin" id="txRec" rows="2" placeholder="mario@esempio.it, laura@studio.it"></textarea><div id="txRcBox"></div>
+      <div class="txlbl">Messaggio</div><textarea class="txin" id="txMsg" rows="3" maxlength="1000" placeholder="mostrato nella mail e nella pagina di download"></textarea>
+      <div class="txgo"><span class="txbtn big" id="txGo" data-txgo>⇪ Carica e crea il link</span><span class="txbtn ghost" id="txStop" data-txstop style="display:none">annulla</span></div>
+    </div></div>`;
+}
+function txFilesRender(){
+  const el=document.getElementById("txFl"); if(!el) return;
+  if(!txFiles.length){ el.innerHTML=""; return; }
+  const tot=txFiles.reduce((a,f)=>a+f.file.size,0);
+  el.innerHTML=`<div class="txfl"><div class="txflh"><b>${txFiles.length} file · ${txB(tot)}</b>${txFiles.length>1?`<span class="txzip">🗜 verranno uniti in <input class="txin sm" id="txZipName" value="${escapeHtml(document.getElementById("txZipName")?.value||("trasferimento-"+new Date().toISOString().slice(0,10)))}">.zip</span>`:""}<span class="txbtn ghost sm" data-txclear>svuota</span></div>
+    <div class="txfls">${txFiles.slice(0,300).map((f,i)=>`<div><span>${escapeHtml(f.path)}</span><span class="txmut">${txB(f.file.size)}</span><i data-txrm="${i}">✕</i></div>`).join("")}${txFiles.length>300?`<div class="txmut">… altri ${txFiles.length-300}</div>`:""}</div></div>`;
+}
+function txAddFiles(list){ for(const [file,path] of list){ if(!txFiles.some(f=>f.path===path&&f.file.size===file.size)) txFiles.push({file,path}); } txFilesRender(); }
+async function txWalk(entry,prefix,out){
+  if(entry.isFile){ await new Promise(r=>entry.file(f=>{ out.push([f,prefix+f.name]); r(); },()=>r())); return; }
+  if(entry.isDirectory){ const rd=entry.createReader(); let batch; do{ batch=await new Promise(r=>rd.readEntries(r,()=>r([]))); for(const e of batch) await txWalk(e,prefix+entry.name+"/",out); }while(batch.length); }
+}
+function txRcRender(){
+  const box=document.getElementById("txRcBox"); if(!box) return;
+  const list=(document.getElementById("txRec")?.value||"").split(/[,;\s]+/).map(s=>s.trim().toLowerCase()).filter(Boolean);
+  const ic={ok:["ok","✓"],non_verificato:["warn","?"],non_valido:["bad","✕"],dominio_inesistente:["bad","✕"],dominio_senza_mail:["bad","✕"]};
+  box.innerHTML=list.length?`<div class="txrcchips">${[...new Set(list)].map(e=>{ const r=txRc[e]; const c=r?ic[r.status]||["mut","…"]:["mut","…"]; return `<span class="txrcc ${c[0]}" title="${escapeHtml(r?r.note:"verifica in corso")}">${c[1]} ${escapeHtml(e)}</span>`; }).join("")}</div>`:"";
+}
+function txRcCheck(){
+  clearTimeout(txRcT); txRcRender();
+  txRcT=setTimeout(async()=>{ const v=document.getElementById("txRec")?.value||""; if(!v.trim()) return;
+    const r=await uapi("/api/transfers/check-recipients",{recipients:v}); if(r.ok) for(const x of r.j.results) txRc[x.email]=x; txRcRender(); },600);
+}
+function txChipVal(id){ const c=document.querySelector(`[data-txchips="${id}"] .txchip.on`); return c?+c.dataset.v:null; }
+function txRing(pct){ const r=62, C=2*Math.PI*r; return `<svg viewBox="0 0 150 150" class="txring"><defs><linearGradient id="txrg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a371f7"/><stop offset="1" stop-color="#58a6ff"/></linearGradient></defs><circle cx="75" cy="75" r="${r}" stroke="#21262d" stroke-width="12" fill="none"/><circle cx="75" cy="75" r="${r}" stroke="url(#txrg)" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-pct/100)}" transform="rotate(-90 75 75)" class="txringp"/><text x="75" y="82" text-anchor="middle">${pct}%</text></svg>`; }
+function txUpRender(){
+  const box=document.getElementById("txUpBox"); if(!box) return;
+  const go=document.getElementById("txGo"), stop=document.getElementById("txStop");
+  if(go) go.classList.toggle("dis",!!txUp); if(stop) stop.style.display=txUp&&!txUp.done?"":"none";
+  const srv=txUp&&txUp.id&&TX?TX.items.find(i=>i.id===txUp.id):null;
+  if(!txUp){ box.innerHTML=""; return; }
+  const pct=txUp.size?Math.round(100*txUp.sent/txUp.size):0, el=(Date.now()-txUp.t0)/1000, sp=el>0?txUp.sent/el:0, eta=sp>0?(txUp.size-txUp.sent)/sp:0;
+  txUp.hist=(txUp.hist||[]).concat([sp]).slice(-60);
+  const mx=Math.max(1,...txUp.hist), spark=txUp.hist.map((v,i)=>(i?"L":"M")+(i*4)+","+(40-36*v/mx).toFixed(1)).join("");
+  const ph=srv?srv.status:txUp.done?"in_invio":"caricamento";
+  const steps=[["caricamento","Upload sul monitor"],...(txUp.zip?[["compressione","ZIP"]]:[]),["in_invio","Invio al provider"],["attivo","Link pronto"]];
+  const idx=steps.findIndex(s=>s[0]===ph);
+  box.innerHTML=`<div class="txup"><div>${txRing(ph==="caricamento"?pct:srv&&srv.size?Math.round(100*(srv.status==="attivo"?srv.size:srv.sent)/srv.size):pct)}</div>
+    <div class="txupi"><b>${escapeHtml(txUp.name)}</b><div class="txmut">${txB(txUp.sent)} di ${txB(txUp.size)} · ${txB(sp)}/s${!txUp.done?" · mancano "+txDur(eta*1000):""}</div>
+      <svg viewBox="0 0 240 40" class="txspark"><path d="${spark}" fill="none" stroke="#a371f7" stroke-width="2"/></svg>
+      <div class="txsteps">${steps.map((s,i)=>`<span class="${i<idx?'done':i===idx?'on':''}">${s[1]}</span>`).join("")}</div>
+      ${txUp.msg?`<div class="txmut">${escapeHtml(txUp.msg)}</div>`:""}</div></div>`;
+  if(srv&&srv.status==="attivo"&&!txUp.fin){ txUp.fin=true; const l=txLink(srv);
+    box.insertAdjacentHTML("beforeend",`<div class="txdone"><div class="txburst"></div><b>✓ Link pronto</b>${l?`<div class="txlink"><code>${escapeHtml(l)}</code><span class="txbtn" data-txcopy="${srv.id}">⧉ copia</span></div>`:""}<span class="txbtn ghost sm" data-txsel="${srv.id}">apri il dettaglio</span></div>`);
+    txUp.keep=box.innerHTML; setTimeout(()=>{ txUp=null; txFiles=[]; },400); }
+  if(srv&&srv.status==="errore"&&!txUp.fin){ txUp.fin=true; uiAlert(srv.error||"errore",{title:"Invio al provider non riuscito",danger:true}); }
+}
+function txSlice(off,end){
+  const parts=[]; let base=0;
+  for(const f of txFiles){ const s=f.file.size, a=Math.max(off,base), b=Math.min(end,base+s); if(a<b) parts.push(f.file.slice(a-base,b-base)); base+=s; if(base>=end) break; }
+  return new Blob(parts);
+}
+async function txStart(){
+  const opt={provider:(document.querySelector(".txpvc.on")||{}).dataset?.txpv, expires_days:txChipVal("days"), max_downloads:txChipVal("max"),
+    retention_days:txChipVal("keep"), password:document.getElementById("txPw").value, recipients:document.getElementById("txRec").value, message:document.getElementById("txMsg").value};
+  if(txReport){
+    const r=await uapiElev("/api/transfers/share-report",Object.assign({report_id:txReport},opt));
+    if(!r.ok) return uiAlert(r.j.error||"errore",{title:"Condivisione non riuscita",danger:true});
+    txReport=null; txTab="list"; return txLoad();
+  }
+  if(!txFiles.length) return uiAlert("Trascina o scegli almeno un file.",{title:"Nuovo invio"});
+  const zip=txFiles.length>1, size=txFiles.reduce((a,f)=>a+f.file.size,0);
+  const body=Object.assign({files:txFiles.map(f=>({name:f.path,size:f.file.size})),zip,name:zip?(document.getElementById("txZipName")?.value||""):txFiles[0].file.name,ctype:zip?"application/zip":txFiles[0].file.type},opt);
+  const r=await uapiElev("/api/transfers/init",body);
+  if(!r.ok) return uiAlert(r.j.error||"errore",{title:"Invio non avviato",danger:true});
+  txUp={id:r.j.id,name:zip?(body.name||"trasferimento")+".zip":txFiles[0].file.name,size,sent:0,t0:Date.now(),stop:false,done:false,msg:"",zip};
+  txUpRender();
+  const CH=r.j.chunk; let off=0, fails=0;
+  while(off<size){
+    if(txUp.stop){ txUp.msg="annullato: il caricamento parziale viene ripulito in automatico"; txUp.done=true; txUpRender(); setTimeout(()=>{ txUp=null; txUpRender(); },4000); return; }
+    const end=Math.min(off+CH,size);
+    try{
+      const res=await fetch(`/api/transfers/chunk?id=${encodeURIComponent(txUp.id)}&off=${off}`,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:txSlice(off,end)});
+      const j=await res.json().catch(()=>({}));
+      if(res.ok){ off=j.received; fails=0; txUp.msg=""; }
+      else if(res.status===409&&j.received!=null){ off=j.received; }
+      else throw new Error(j.error||("HTTP "+res.status));
+    }catch(e){
+      if(++fails>8){ txUp.msg="interrotto: "+e.message; txUp.done=true; txUpRender(); txUp=null; return uiAlert("Caricamento interrotto: "+e.message,{title:"Invio non riuscito",danger:true}); }
+      txUp.msg="rete instabile, ritento ("+fails+")…"; await new Promise(z=>setTimeout(z,Math.min(30000,1000*2**fails)));
+    }
+    txUp.sent=off; txUpRender();
+  }
+  const c=await uapi("/api/transfers/complete",{id:txUp.id});
+  txUp.done=true; txUp.msg=c.ok?(zip?"caricato: creo lo ZIP e lo invio al provider":"caricato: lo invio al provider"):"errore: "+(c.j.error||c.status); txUpRender(); txLoad();
+}
+async function txAct(act){
+  const x=txDet&&txDet.item; if(!x) return;
+  let body={id:x.id}, path="/api/transfers/"+act;
+  if(act==="extend"){ const v=await uiPrompt("Di quanti giorni prorogare la scadenza? (1-365)","7",{title:"Proroga"}); if(v==null) return; body.days=+v; }
+  else if(act==="limits"){ const v=await uiPrompt("Numero massimo di download (0 = nessun limite). Già scaricato "+(x.downloads||0)+" volte.",String(x.max_downloads||0),{title:"Limite download"}); if(v==null) return; body.max_downloads=+v; }
+  else if(act==="password"){ const v=await uiPrompt("Nuova password (almeno 8 caratteri). Lascia vuoto per toglierla.","",{title:"Password del link"}); if(v==null) return; body.password=v; body.max_downloads=x.max_downloads||0; path="/api/transfers/limits"; }
+  else if(act==="retention"){ const v=await uiPrompt("Per quanti giorni il file resta sul provider dopo la scadenza o la revoca? Valori: "+(TX.retention_choices||[]).join(", "),String(x.retention_days??TX.purge_days),{title:"Permanenza"}); if(v==null) return; body.retention_days=+v; }
+  else if(act==="revoke"){ if(!await uiConfirm("",{title:"Revoca link",danger:true,ok:"Revoca",html:`Il link di <b>${escapeHtml(x.name)}</b> e tutti i link personali smettono subito di funzionare. Il file resta sul provider per il periodo di permanenza e puoi riattivarlo.`})) return; }
+  else if(act==="delete"){ if(!await uiConfirm("",{title:"Elimina ora dal provider",danger:true,ok:"Elimina",html:`Cancello subito <b>${escapeHtml(x.name)}</b> da ${escapeHtml(txProv(x.provider).label)}. I link smettono di funzionare e il file non è recuperabile. Lo storico resta.`})) return; }
+  const r=await uapiElev(path,body);
+  if(!r.ok) return uiAlert(r.j.error||"errore",{title:"Operazione non riuscita",danger:true});
+  txLoad();
+}
+async function txCopy(t,l){ try{ await navigator.clipboard.writeText(l); const o=t.textContent; t.textContent="✓ copiato"; setTimeout(()=>t.textContent=o,1500); }catch(err){ uiAlert(l,{title:"Link"}); } }
+(function(){
+  const ov=document.getElementById("txOvl");
+  ov.addEventListener("click",async e=>{
+    const t=e.target.closest("[data-txtab],[data-txsel],[data-txback],[data-txcopy],[data-txrcopy],[data-txresend],[data-txact],[data-txgo],[data-txstop],[data-txgenpw],[data-txeye],[data-txnorep],[data-txpv],[data-txchips] .txchip,[data-txrm],[data-txclear],[data-txdir]"); if(!t) return;
+    if(t.dataset.txcopy){ e.preventDefault(); e.stopPropagation(); const x=TX.items.find(i=>i.id===t.dataset.txcopy); if(x) txCopy(t,txLink(x)); return; }
+    if(t.dataset.txrcopy){ e.stopPropagation(); return txCopy(t,t.dataset.txrcopy); }
+    if(t.dataset.txresend){ const r=await uapi("/api/transfers/resend",{id:txDet.item.id,rid:+t.dataset.txresend}); if(!r.ok) uiAlert(r.j.error||"errore",{title:"Reinvio non riuscito",danger:true}); else { t.textContent="✓ inviata"; txLoad(); } return; }
+    if(t.classList.contains("txchip")){ t.parentNode.querySelectorAll(".txchip").forEach(c=>c.classList.toggle("on",c===t)); return; }
+    if(t.dataset.txpv){ document.querySelectorAll(".txpvc").forEach(c=>c.classList.toggle("on",c===t)); return; }
+    if(t.dataset.txrm!=null){ e.preventDefault(); txFiles.splice(+t.dataset.txrm,1); return txFilesRender(); }
+    if(t.dataset.txclear!=null){ e.preventDefault(); txFiles=[]; return txFilesRender(); }
+    if(t.dataset.txdir!=null){ e.preventDefault(); e.stopPropagation(); return document.getElementById("txDir").click(); }
+    if(t.dataset.txtab){ if(txUp&&!txUp.done&&t.dataset.txtab!=="new"&&!await uiConfirm("Il caricamento continua mentre guardi le altre schede, ma non chiudere la pagina. Continuare?",{title:"Caricamento in corso"})) return;
+      txTab=t.dataset.txtab; txSelId=null; txDet=null; document.getElementById("txBody").innerHTML=""; txRender(); txLoad(); }
+    else if(t.dataset.txsel){ txSelId=t.dataset.txsel; txDet=null; txRender(); txLoad(); }
+    else if(t.dataset.txback!=null){ txSelId=null; txDet=null; txTab="list"; txRender(); }
+    else if(t.dataset.txact){ txAct(t.dataset.txact); }
+    else if(t.dataset.txgo!=null){ if(!txUp) txStart(); }
+    else if(t.dataset.txstop!=null){ if(txUp) txUp.stop=true; }
+    else if(t.dataset.txeye!=null){ const p=document.getElementById("txPw"); p.type=p.type==="password"?"text":"password"; }
+    else if(t.dataset.txgenpw!=null){ const a=new Uint8Array(14); crypto.getRandomValues(a); const p=document.getElementById("txPw"); p.value=Array.from(a,b=>"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b%55]).join(""); p.type="text"; }
+    else if(t.dataset.txnorep!=null){ txReport=null; document.getElementById("txBody").innerHTML=""; txRender(); }
+  });
+  ov.addEventListener("change",e=>{
+    if(e.target.id==="txFile") txAddFiles([...e.target.files].map(f=>[f,f.name]));
+    if(e.target.id==="txDir") txAddFiles([...e.target.files].map(f=>[f,f.webkitRelativePath||f.name]));
+    if(e.target.id==="txFile"||e.target.id==="txDir") e.target.value="";
+  });
+  ov.addEventListener("input",e=>{
+    if(e.target.id==="txRec") txRcCheck();
+    if(e.target.id==="txQ"){ txFilter=e.target.value; const pos=e.target.selectionStart; txRender(); const q=document.getElementById("txQ"); if(q){ q.focus(); q.setSelectionRange(pos,pos); } }
+  });
+  ov.addEventListener("dragover",e=>{ const d=e.target.closest&&e.target.closest("#txDrop"); if(d){ e.preventDefault(); d.classList.add("over"); } });
+  ov.addEventListener("dragleave",e=>{ const d=e.target.closest&&e.target.closest("#txDrop"); if(d&&!d.contains(e.relatedTarget)) d.classList.remove("over"); });
+  ov.addEventListener("drop",async e=>{ const d=e.target.closest&&e.target.closest("#txDrop"); if(!d) return; e.preventDefault(); d.classList.remove("over");
+    const out=[], items=[...(e.dataTransfer.items||[])].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+    if(items.length){ for(const it of items) await txWalk(it,"",out); } else out.push(...[...e.dataTransfer.files].map(f=>[f,f.name]));
+    txAddFiles(out); });
+  ov.addEventListener("mousemove",e=>{ const c=e.target.closest&&e.target.closest(".txpv"); if(!c) return; const r=c.getBoundingClientRect();
+    c.style.setProperty("--ry",((e.clientX-r.left)/r.width-.5)*16+"deg"); c.style.setProperty("--rx",(.5-(e.clientY-r.top)/r.height)*12+"deg"); });
+  ov.addEventListener("mouseout",e=>{ const c=e.target.closest&&e.target.closest(".txpv"); if(c&&!c.contains(e.relatedTarget)){ c.style.setProperty("--rx","0deg"); c.style.setProperty("--ry","0deg"); } });
+})();
 function rebootBtn(name){
   if(!ME||ME.role!=="admin") return "";
   return `<span class="iconbtn reboot" data-reboot="${escapeHtml(name)}" title="Riavvia il server (doppia conferma + MFA)">⏻</span>`;
@@ -2325,7 +2794,7 @@ function hostCard(name, d){
       <h2>${providerBadge(name)}<span class="dot bad"></span>${name}</h2>
       ${DESCR[name]?`<div class="host-descr" title="${escapeHtml(DESCR[name])}">${escapeHtml(DESCR[name])}</div>`:''}
       <div class="host-sub"><span class="hostphys">${d&&d.host?escapeHtml(d.host):"—"}</span> ${saiPill(name)}</div>
-      <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}${rebootBtn(name)}</div>
+      <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}${txBtn(name)}${rebootBtn(name)}</div>
       <div class="err">⚠ ${d?escapeHtml(d.error||"errore"):"nessun dato"}</div></div>`;
   }
   const stale = (Math.floor(Date.now()/1000)-d.ts) > 90;
@@ -2342,7 +2811,7 @@ function hostCard(name, d){
     <h2>${providerBadge(name)}<span class="dot ${stale?'stale':'ok'}"></span>${name}</h2>
     ${DESCR[name]?`<div class="host-descr" title="${escapeHtml(DESCR[name])}">${escapeHtml(DESCR[name])}</div>`:''}
     <div class="host-sub"><span class="hostphys">${escapeHtml(d.host||"")}</span> · ${ago(d.ts)}${stale?' · dati vecchi':''} ${saiPill(name)}</div>
-    <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}${rebootBtn(name)}</div>
+    <div class="card-actions">${scanBtn(name)}${dockBtn(name,d)}${glDetected(d)?gitlabBtn(name,d):''}${mailDetected(d)?mailBtn(name,d):''}${k8sDetected(d)?k8sBtn(name,d):''}${txBtn(name)}${rebootBtn(name)}</div>
     <div class="grid2">
       <div class="metric"><div class="label">RAM</div>
         <div class="val">${pct(rp)} <small>${hbytes(ram.used)} / ${hbytes(ram.total)}</small></div>
@@ -2959,7 +3428,7 @@ async function refresh(){
 
 // ------------------------------------------------------------ eventi
 document.addEventListener("click", e=>{
-  const t=e.target.closest("[data-win],[data-cont],[data-csort],[data-dockhead],[data-dockdash],[data-dtab],[data-enh],[data-add],[data-del],[data-uappr],[data-urej],[data-udel],[data-urole],[data-upw],[data-upwsave],[data-upwcancel],[data-flowhost],[data-flowdir],[data-scan],[data-rescan],[data-remview],[data-pexp],[data-copy],[data-copycmd],[data-sechost],[data-saihost],[data-secfilter],[data-secwin],[data-secx],[data-kpi],[data-gldash],[data-gltab],[data-glx],[data-hdescr],[data-hprov],[data-maildash],[data-mailx],[data-k8sinfo],[data-projtab],[data-projx],[data-bkmode],[data-bkhost],[data-bkall],[data-bkhist],[data-bkcancel],[data-bkdel],[data-reboot]");
+  const t=e.target.closest("[data-win],[data-cont],[data-csort],[data-dockhead],[data-dockdash],[data-dtab],[data-enh],[data-add],[data-del],[data-uappr],[data-urej],[data-udel],[data-urole],[data-upw],[data-upwsave],[data-upwcancel],[data-flowhost],[data-flowdir],[data-scan],[data-rescan],[data-remview],[data-pexp],[data-copy],[data-copycmd],[data-sechost],[data-saihost],[data-secfilter],[data-secwin],[data-secx],[data-kpi],[data-gldash],[data-gltab],[data-glx],[data-hdescr],[data-hprov],[data-maildash],[data-mailx],[data-k8sinfo],[data-projtab],[data-projx],[data-bkmode],[data-bkhost],[data-bkall],[data-bkhist],[data-bkcancel],[data-bkdel],[data-reboot],[data-txdash],[data-txx],[data-txshare]");
   if(!t) return;
   if(t.dataset.bkmode){ bkMode=t.dataset.bkmode; renderBkModes(); return; }
   if(t.dataset.bkhost){ const h=t.dataset.bkhost;
@@ -3006,6 +3475,9 @@ document.addEventListener("click", e=>{
     renderFlow(); }
   else if(t.dataset.scan){ openScan(t.dataset.scan); }
   else if(t.dataset.reboot){ openReboot(t.dataset.reboot); }
+  else if(t.dataset.txdash){ openTx(); }
+  else if(t.dataset.txshare){ openTx("new", t.dataset.txshare); }
+  else if(t.dataset.txx!=null){ closeTx(); }
   else if(t.dataset.rescan){ rescan(); }
   else if(t.dataset.remview){ scanView=t.dataset.remview; if(scanData) renderScan(scanData); }
   else if(t.dataset.pexp){ const p=+t.dataset.pexp;
@@ -4416,7 +4888,7 @@ function renderAiDrawer(){
     <div style="font-size:10.5px;color:var(--mut);margin-top:6px">Salute = 35% stabilità + 25% aggiornamenti + 20% sicurezza + 20% capacità. I KPI li calcola il collector; gli agenti li commentano.</div>`;
   if(rep){
     const res=rep.result||{}, co=res.coordinator||{}, agents=res.agents||{};
-    h+=`<div style="display:flex;gap:6px;justify-content:flex-end;margin-top:10px"><a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=pdf&id=${rep.id}">⬇ PDF report #${rep.id}</a><a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=md&id=${rep.id}">⬇ MD</a></div>`;
+    h+=`<div style="display:flex;gap:6px;justify-content:flex-end;margin-top:10px"><a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=pdf&id=${rep.id}">⬇ PDF report #${rep.id}</a>${canOp()&&ME.tx_host?`<span class="aibtn" data-txshare="${rep.id}" title="Condividi il PDF con un link a scadenza">⇪ condividi</span>`:""}<a class="aibtn" style="text-decoration:none" href="/api/ai/export?fmt=md&id=${rep.id}">⬇ MD</a></div>`;
     h+=`<h4 id="ai-actions">Sintesi del coordinatore · ${aiTs(rep.ts)}</h4><div class="ag ${aiSt(co.stato)}" style="border-left:3px solid var(--kc)"><b>${escapeHtml(co.titolo||"")}</b><p style="font-size:12.5px;line-height:1.5;margin:6px 0">${escapeHtml(co.sintesi||"")}</p>
       <div class="aiacts">${(co.azioni||[]).map(a=>`<div class="aiact"><span class="prio ${escapeHtml(a.priorita)}">${escapeHtml(a.priorita)}</span><span class="h">${escapeHtml(a.host)}</span><span>${escapeHtml(a.azione)}</span></div>`).join("")||'<span style="color:var(--mut);font-size:12px">nessuna azione</span>'}</div></div>`;
     h+=`<h4>Agenti</h4>`+(AI.ai.agents||[]).map(a=>{ const r=agents[a.id]||{};

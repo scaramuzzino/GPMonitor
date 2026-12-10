@@ -10,6 +10,7 @@ Solo stdlib.
 import base64
 import hashlib
 import hmac
+import html
 import json
 import math
 import os
@@ -38,6 +39,7 @@ import authx
 import fleet_agents
 import fleet_kpi
 import fleet_report
+import transfers
 import remediation
 from sai_engine import (
     SAI_WEIGHTS, SECURITY_THRESHOLDS, SAI_HYSTERESIS, SENSITIVE_PORTS,
@@ -150,7 +152,7 @@ EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[A-Za-z]{2,}$")
 # POST consentiti all'operatore (operatività sulla flotta, non configurazione/utenti)
 OPERATOR_POST = ("/api/action", "/api/ai/analyze", "/api/fleet-op", "/api/scan", "/api/gitlab/analyze",
                  "/api/gitlab/sbom", "/api/backup-", "/api/maintenance", "/api/remediation/run",
-                 "/api/remediation/decide")
+                 "/api/remediation/decide", "/api/transfers/")
 SELF_POST = ("/api/logout", "/api/me/", "/api/auth/elevate", "/api/auth/revoke")
 _users_lock = threading.RLock()
 USERS = {}      # username -> {salt, hash, role, status, created, meta{mfa,totp,recovery,...}}
@@ -614,6 +616,7 @@ def db():
 def init_db():
     os.makedirs(DATA_DIR, exist_ok=True)
     with db() as c:
+        transfers.init_schema(c)
         c.execute("""
             CREATE TABLE IF NOT EXISTS metrics (
                 host TEXT NOT NULL,
@@ -2177,6 +2180,468 @@ def _security_ports(host):
 
 
 # ---------------------------------------------------------------- web
+# ============================================================ trasferimenti di file grandi
+TX_HOST = os.environ.get("MON_TX_HOST", "").strip()            # card che mostra l'icona Trasferimenti
+TX_PORTAL = os.environ.get("MON_TX_PORTAL_URL", "").rstrip("/")  # es. https://dl.example.com
+TX_STAGING = os.path.join(DATA_DIR, "tx-staging")
+TX_RESERVE = int(os.environ.get("MON_TX_RESERVE_GB", "50")) * 1024 ** 3   # spazio libero minimo sul monitor
+TX_PROV = transfers.providers()
+_tx_lock = threading.Lock()
+_tx_busy = set()
+SMTP = {"host": os.environ.get("MON_SMTP_HOST", "").strip(), "port": int(os.environ.get("MON_SMTP_PORT") or 465),
+        "from": os.environ.get("MON_SMTP_FROM", "").strip(), "user": os.environ.get("MON_SMTP_USER", "").strip(),
+        "password": os.environ.get("MON_SMTP_PASSWORD", ""),
+        "insecure": os.environ.get("MON_SMTP_INSECURE", "1") == "1"}
+
+
+def smtp_send(to, subject, text, html_body=None):
+    if not (SMTP["host"] and SMTP["from"]):
+        raise RuntimeError("SMTP non configurato")
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    from email.utils import formataddr
+    m = EmailMessage()
+    m["From"], m["To"], m["Subject"] = formataddr(("GPMonitor Trasferimenti", SMTP["from"])), to, subject
+    m.set_content(text)
+    if html_body:
+        m.add_alternative(html_body, subtype="html")
+    ctx = ssl.create_default_context()
+    if SMTP["insecure"]:     # Mailu interno raggiunto via Tailscale per IP
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    if SMTP["port"] == 465:
+        s = smtplib.SMTP_SSL(SMTP["host"], SMTP["port"], context=ctx, timeout=30)
+    else:
+        s = smtplib.SMTP(SMTP["host"], SMTP["port"], timeout=30)
+        s.starttls(context=ctx)
+    try:
+        if SMTP["password"]:
+            s.login(SMTP["user"] or SMTP["from"], SMTP["password"])
+        s.send_message(m)
+    finally:
+        s.quit()
+
+
+def tx_get(tid):
+    with db() as c:
+        r = c.execute("SELECT * FROM transfers WHERE id=?", (tid,)).fetchone()
+    return dict(r) if r else None
+
+
+def tx_set(tid, **kw):
+    with db() as c:
+        c.execute("UPDATE transfers SET %s WHERE id=?" % ",".join("%s=?" % k for k in kw), list(kw.values()) + [tid])
+
+
+def tx_path(tid):
+    return os.path.join(TX_STAGING, tid + ".part")
+
+
+def tx_state():
+    with db() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM transfers ORDER BY created DESC LIMIT 500")]
+        dl = c.execute("SELECT COUNT(*), COALESCE(SUM(bytes),0) FROM transfer_downloads WHERE ts>?",
+                       (int(time.time()) - 30 * 86400,)).fetchone()
+    return {"host": TX_HOST, "portal": TX_PORTAL, "chunk": transfers.CHUNK, "purge_days": transfers.PURGE_AFTER_DAYS,
+            "smtp": bool(SMTP["host"] and SMTP["from"]), "retention_choices": transfers.RETENTION_CHOICES,
+            "free": shutil.disk_usage(DATA_DIR).free if os.path.isdir(DATA_DIR) else None,
+            "providers": [p.info() for p in TX_PROV.values()],
+            "items": [transfers.public_view(r) for r in rows],
+            "stats": {"downloads_30d": dl[0], "bytes_30d": dl[1],
+                      "active": sum(1 for r in rows if r["status"] == "attivo"),
+                      "stored": sum(r["size"] for r in rows if r["status"] in ("attivo", "in_invio"))}}
+
+
+def tx_detail(tid):
+    t = tx_get(tid)
+    if not t:
+        return None
+    with db() as c:
+        dls = [dict(r) for r in c.execute(
+            "SELECT ts,ip,ua,status,bytes,complete,duration_ms,range_start,recipient_id FROM transfer_downloads "
+            "WHERE transfer_id=? ORDER BY id DESC LIMIT 500", (tid,))]
+        rc = [dict(r) for r in c.execute(
+            "SELECT id,email,check_status,sent_ts,send_error,opened_ts,first_dl_ts,last_dl_ts,downloads,last_ip,token "
+            "FROM transfer_recipients WHERE transfer_id=? ORDER BY id", (tid,))]
+        names = {r["id"]: r["email"] for r in rc}
+        for d in dls:
+            d["recipient"] = names.get(d.pop("recipient_id", None))
+    for r in rc:
+        r["link"] = TX_PORTAL + "/t/" + r.pop("token") if TX_PORTAL else ""
+    return {"item": transfers.public_view(t), "downloads": dls, "recipients": rc}
+
+
+def tx_create(b, user, source="upload"):
+    prov = TX_PROV.get(b.get("provider") or "")
+    if not prov or not prov.configured():
+        return 400, {"error": "provider non configurato"}
+    files = None
+    try:
+        days = int(b.get("expires_days") or 7)
+        maxd = int(b.get("max_downloads") or 0)
+        keep = int(b.get("retention_days") if b.get("retention_days") is not None else transfers.PURGE_AFTER_DAYS)
+        if isinstance(b.get("files"), list) and b["files"]:
+            files = [{"name": transfers.safe_member(f.get("name")), "size": int(f.get("size") or 0)}
+                     for f in b["files"][:5000]]
+            if any(f["size"] < 0 for f in files):
+                raise ValueError
+        size = sum(f["size"] for f in files) if files else int(b.get("size") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 400, {"error": "valori non validi"}
+    if files and (len(files) > 1 or b.get("zip")):
+        name = os.path.basename(str(b.get("name") or "").replace("\\", "/")).strip()[:180] or \
+            "trasferimento-%s" % time.strftime("%Y%m%d-%H%M")
+        name = name if name.lower().endswith(".zip") else name + ".zip"
+    else:
+        name = os.path.basename(str((files[0]["name"] if files else b.get("name")) or "").replace("\\", "/")).strip()[:200]
+        files = None
+    if keep not in transfers.RETENTION_CHOICES:
+        return 400, {"error": "permanenza non valida"}
+    if not name or size <= 0:
+        return 400, {"error": "file mancante"}
+    cap = prov.caps.get("max_size_gb")
+    if cap and size > cap * 1024 ** 3:
+        return 400, {"error": "%s accetta file fino a %d GB" % (prov.label, cap)}
+    os.makedirs(TX_STAGING, exist_ok=True)
+    if shutil.disk_usage(TX_STAGING).free - size < TX_RESERVE:
+        return 507, {"error": "spazio insufficiente sul monitor per l'appoggio del file"}
+    if not 1 <= days <= 365 or not 0 <= maxd <= 10000:
+        return 400, {"error": "scadenza 1-365 giorni, download 0-10000"}
+    pw = str(b.get("password") or "")
+    if pw and len(pw) < 8:
+        return 400, {"error": "password di almeno 8 caratteri"}
+    rcpt = transfers.split_recipients(str(b.get("recipients") or ""))
+    bad = [(e, transfers.check_email(e)) for e in rcpt]
+    bad = ["%s: %s" % (e, r[1]) for e, r in bad if r[0] in ("non_valido", "dominio_inesistente", "dominio_senza_mail")]
+    if bad:
+        return 400, {"error": "destinatari non validi — " + "; ".join(bad)}
+    rec = ", ".join(rcpt)[:2000]
+    tid, token = transfers.new_ids()
+    now = int(time.time())
+    with db() as c:
+        c.execute("INSERT INTO transfers (id,token,created,created_by,provider,name,size,ctype,status,upload_started,"
+                  "expires,pw_hash,max_downloads,recipients,message,source,files,orig_size,retention_days) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (tid, token, now, user, prov.id, name, size, str(b.get("ctype") or "")[:100], "caricamento", now,
+                   now + days * 86400, transfers.hash_pw(pw) if pw else None, maxd or None, rec,
+                   str(b.get("message") or "")[:1000], source, json.dumps(files) if files else None,
+                   size if files else None, keep))
+        for e in rcpt:
+            c.execute("INSERT INTO transfer_recipients (transfer_id,email,token,check_status) VALUES (?,?,?,?)",
+                      (tid, e, transfers.new_ids()[1], transfers.check_email(e)[0]))
+    open(tx_path(tid), "wb").close()
+    return 200, {"id": tid, "chunk": transfers.CHUNK, "received": 0}
+
+
+def tx_chunk(tid, off, length, rfile):
+    t = tx_get(tid)
+    if not t or t["status"] != "caricamento":
+        return 409, {"error": "trasferimento non in caricamento"}
+    if off != t["received"]:
+        return 409, {"error": "offset errato", "received": t["received"]}
+    if length <= 0 or length > transfers.CHUNK or off + length > t["size"]:
+        return 400, {"error": "pezzo non valido"}
+    with _tx_lock:
+        with open(tx_path(tid), "r+b") as f:
+            f.seek(off)
+            left = length
+            while left > 0:
+                b = rfile.read(min(1024 * 1024, left))
+                if not b:
+                    break
+                f.write(b)
+                left -= len(b)
+            f.truncate(off + length - left)
+        if left:
+            return 400, {"error": "pezzo incompleto"}
+        tx_set(tid, received=off + length)
+    return 200, {"received": off + length}
+
+
+def tx_complete(tid, actor):
+    t = tx_get(tid)
+    if not t or t["status"] not in ("caricamento", "errore"):
+        return 409, {"error": "stato non valido"}
+    if t["received"] != t["size"] or not os.path.exists(tx_path(tid)):
+        return 409, {"error": "upload incompleto", "received": t["received"]}
+    if t["status"] == "caricamento":
+        tx_set(tid, upload_ms=int((time.time() - t["upload_started"]) * 1000))
+    tx_set(tid, status="in_invio", error=None, sent=0)
+    threading.Thread(target=tx_push, args=(tid, actor), daemon=True).start()
+    return 200, {"ok": True}
+
+
+def tx_push(tid, actor):
+    if tid in _tx_busy:
+        return
+    _tx_busy.add(tid)
+    try:
+        t = tx_get(tid)
+        prov, path = TX_PROV[t["provider"]], tx_path(tid)
+        if t.get("files"):
+            files, zpath, z0 = json.loads(t["files"]), os.path.join(TX_STAGING, tid + ".zip"), time.time()
+            last_z = [0.0]
+
+            def zprog(n):
+                if time.time() - last_z[0] > 2:
+                    last_z[0] = time.time()
+                    tx_set(tid, sent=n)
+            tx_set(tid, status="compressione", sent=0)
+            zsize = transfers.build_zip(path, files, zpath, zprog)
+            os.remove(path)
+            os.replace(zpath, path)
+            with db() as c:
+                c.execute("UPDATE transfers SET remote_meta=? WHERE id=?", (json.dumps({"zip_files": files}), tid))
+            tx_set(tid, files=None, size=zsize, received=zsize, zip_ms=int((time.time() - z0) * 1000), status="in_invio", sent=0)
+            t = tx_get(tid)
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for b in iter(lambda: f.read(4 * 1024 * 1024), b""):
+                h.update(b)
+        t0, last = time.time(), [0.0]
+
+        def progress(n):
+            if time.time() - last[0] > 2 or n >= t["size"]:
+                last[0] = time.time()
+                tx_set(tid, sent=n)
+        tx_set(tid, sha256=h.hexdigest(), provider_started=int(t0))
+        r = prov.upload(path, transfers.remote_key(t), t["name"], t["size"], progress, t)
+        meta = dict(json.loads(t.get("remote_meta") or "{}"), **(r.get("remote_meta") or {}))
+        tx_set(tid, status="attivo", sent=t["size"], remote_id=r["remote_id"],
+               remote_meta=json.dumps(meta), provider_ms=int((time.time() - t0) * 1000))
+        os.remove(path)
+        audit(actor, "transfer_sent", "%s %s" % (tid, t["provider"]), "", True, t["name"])
+        tx_notify_recipients(tid, actor)
+    except Exception as e:
+        tx_set(tid, status="errore", error=str(e)[:400])
+        audit(actor, "transfer_sent", tid, "", False, str(e)[:300])
+    finally:
+        _tx_busy.discard(tid)
+
+
+def _human(n):
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or u == "TB":
+            return "%d %s" % (n, u) if u == "B" else "%.1f %s" % (n, u)
+        n /= 1024.0
+
+
+def tx_mail(t, r):
+    link = "%s/t/%s" % (TX_PORTAL, r["token"])
+    exp = time.strftime("%d/%m/%Y %H:%M", time.localtime(t["expires"]))
+    msg = (t.get("message") or "").strip()
+    pw = "\nIl file è protetto da password: te la comunicherà il mittente su un altro canale.\n" if t.get("pw_hash") else ""
+    text = ("Ciao,\n\nti è stato inviato un file: %s (%s).\n%s\nScaricalo da questo link personale, valido fino al %s:\n%s\n%s"
+            "\nIl link è personale: ogni download viene registrato.\n" % (
+                t["name"], _human(t["size"]), ("\n" + msg + "\n") if msg else "", exp, link, pw))
+    e = html.escape
+    body = ('<div style="font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:auto;padding:24px;'
+            'background:#0d1117;color:#e6edf3;border-radius:14px"><div style="font-size:13px;color:#a371f7;'
+            'letter-spacing:.5px">FILE CONDIVISO CON TE</div><h2 style="margin:6px 0 2px;word-break:break-all">%s</h2>'
+            '<div style="color:#8b949e;font-size:13px">%s · disponibile fino al %s</div>%s<p style="margin:22px 0">'
+            '<a href="%s" style="background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;text-decoration:none;'
+            'padding:12px 22px;border-radius:10px;font-weight:600">Scarica il file</a></p><div style="color:#8b949e;'
+            'font-size:12px">%sLink personale: ogni download viene registrato.</div></div>') % (
+        e(t["name"]), _human(t["size"]), exp,
+        ('<p style="white-space:pre-wrap;margin:16px 0 0">%s</p>' % e(msg)) if msg else "", e(link),
+        "Il file è protetto da password: te la comunicherà il mittente su un altro canale.<br>" if t.get("pw_hash") else "")
+    smtp_send(r["email"], "File condiviso con te: %s" % t["name"], text, body)
+
+
+def tx_notify_recipients(tid, actor, rid=None):
+    t = tx_get(tid)
+    if not t or t["status"] != "attivo" or not TX_PORTAL:
+        return 0
+    with db() as c:
+        q = "SELECT * FROM transfer_recipients WHERE transfer_id=?" + (" AND id=?" if rid else " AND sent_ts IS NULL")
+        rows = [dict(r) for r in c.execute(q, (tid, rid) if rid else (tid,))]
+    n = 0
+    for r in rows:
+        try:
+            tx_mail(t, r)
+            with db() as c:
+                c.execute("UPDATE transfer_recipients SET sent_ts=?, send_error=NULL WHERE id=?", (int(time.time()), r["id"]))
+            n += 1
+        except Exception as e:
+            with db() as c:
+                c.execute("UPDATE transfer_recipients SET send_error=? WHERE id=?", (str(e)[:200], r["id"]))
+    if rows:
+        audit(actor, "transfer_mail", tid, "", n == len(rows), "%d/%d inviate" % (n, len(rows)))
+    return n
+
+
+def tx_stats(days=30):
+    now = int(time.time())
+    since = now - days * 86400
+    day = lambda ts: time.strftime("%Y-%m-%d", time.localtime(ts))
+    series = {day(now - i * 86400): {"dl": 0, "dl_bytes": 0, "up": 0, "up_bytes": 0} for i in range(days)}
+    with db() as c:
+        for ts, n, done in c.execute("SELECT ts,bytes,complete FROM transfer_downloads WHERE ts>? AND bytes>0", (since,)):
+            d = series.get(day(ts))
+            if d:
+                d["dl"] += 1 if done else 0
+                d["dl_bytes"] += n or 0
+        for ts, n in c.execute("SELECT created,size FROM transfers WHERE created>?", (since,)):
+            d = series.get(day(ts))
+            if d:
+                d["up"] += 1
+                d["up_bytes"] += n or 0
+        prov = [dict(r) for r in c.execute(
+            "SELECT provider, COUNT(*) n, COALESCE(SUM(size),0) bytes, SUM(CASE WHEN provider_ms>0 THEN size END) sb, "
+            "SUM(CASE WHEN provider_ms>0 THEN provider_ms END) sms, SUM(CASE WHEN upload_ms>0 THEN size END) ub, "
+            "SUM(CASE WHEN upload_ms>0 THEN upload_ms END) ums, COALESCE(SUM(downloads),0) downloads "
+            "FROM transfers GROUP BY provider")]
+        ips = [dict(r) for r in c.execute(
+            "SELECT ip, COUNT(*) n, COALESCE(SUM(bytes),0) bytes, MAX(ts) last FROM transfer_downloads "
+            "WHERE ts>? AND bytes>0 GROUP BY ip ORDER BY bytes DESC LIMIT 10", (since,))]
+        rc = [dict(r) for r in c.execute(
+            "SELECT email, COUNT(*) sent, SUM(CASE WHEN opened_ts THEN 1 ELSE 0 END) opened, "
+            "SUM(CASE WHEN first_dl_ts THEN 1 ELSE 0 END) downloaded FROM transfer_recipients "
+            "GROUP BY email ORDER BY sent DESC LIMIT 10")]
+        att = c.execute("SELECT COUNT(*), SUM(complete), SUM(CASE WHEN status='password errata' THEN 1 ELSE 0 END) "
+                        "FROM transfer_downloads WHERE ts>?", (since,)).fetchone()
+        stat = dict(c.execute("SELECT status, COUNT(*) FROM transfers GROUP BY status").fetchall())
+    for p in prov:
+        p["mbps_provider"] = round(p["sb"] / p["sms"] * 1000 / 1048576, 1) if p.get("sms") else None
+        p["mbps_upload"] = round(p["ub"] / p["ums"] * 1000 / 1048576, 1) if p.get("ums") else None
+        for k in ("sb", "sms", "ub", "ums"):
+            p.pop(k, None)
+    return {"days": [dict(v, day=k) for k, v in sorted(series.items())], "providers": prov, "ips": ips,
+            "recipients": rc, "status": stat,
+            "attempts": {"total": att[0] or 0, "complete": att[1] or 0, "bad_password": att[2] or 0}}
+
+
+def tx_remote_delete(t):
+    if t.get("remote_id") and not t.get("purged_ts"):
+        TX_PROV[t["provider"]].delete(t)
+    try:
+        os.remove(tx_path(t["id"]))
+    except OSError:
+        pass
+
+
+def tx_action(act, b, user, ip):
+    tid = str(b.get("id") or "")
+    t = tx_get(tid)
+    if not t:
+        return 404, {"error": "trasferimento inesistente"}
+    now = int(time.time())
+    if act == "revoke":
+        if t["status"] in ("eliminato", "revocato"):
+            return 409, {"error": "già %s" % t["status"]}
+        tx_set(tid, status="revocato", revoked_by=user["name"], revoked_ts=now)
+    elif act == "reactivate":
+        if t["status"] not in ("revocato", "scaduto") or t.get("purged_ts"):
+            return 409, {"error": "non riattivabile"}
+        tx_set(tid, status="attivo", revoked_by=None, revoked_ts=None,
+               expires=max(t["expires"], now + 86400))
+    elif act == "extend":
+        try:
+            days = int(b.get("days") or 0)
+        except (TypeError, ValueError):
+            days = 0
+        if not 1 <= days <= 365 or t.get("purged_ts"):
+            return 400, {"error": "proroga 1-365 giorni su un file ancora presente"}
+        tx_set(tid, expires=max(t["expires"], now) + days * 86400,
+               status="attivo" if t["status"] == "scaduto" else t["status"])
+    elif act == "limits":
+        try:
+            maxd = int(b.get("max_downloads") or 0)
+        except (TypeError, ValueError):
+            return 400, {"error": "valore non valido"}
+        kw = {"max_downloads": maxd or None}
+        if "password" in b:
+            pw = str(b.get("password") or "")
+            if pw and len(pw) < 8:
+                return 400, {"error": "password di almeno 8 caratteri"}
+            kw["pw_hash"] = transfers.hash_pw(pw) if pw else None
+        tx_set(tid, **kw)
+    elif act == "retry":
+        return tx_complete(tid, user["name"])
+    elif act == "resend":
+        if not SMTP["host"]:
+            return 400, {"error": "invio mail non configurato: copia il link personale"}
+        rid = int(b.get("rid") or 0) or None
+        n = tx_notify_recipients(tid, user["name"], rid)
+        return 200, {"ok": True, "sent": n}
+    elif act == "retention":
+        try:
+            keep = int(b.get("retention_days"))
+        except (TypeError, ValueError):
+            keep = -1
+        if keep not in transfers.RETENTION_CHOICES or t.get("purged_ts"):
+            return 400, {"error": "permanenza non valida"}
+        tx_set(tid, retention_days=keep)
+    elif act == "delete":
+        if user["role"] != "admin":
+            return 403, {"error": "richiede admin"}
+        try:
+            tx_remote_delete(t)
+        except Exception as e:
+            return 502, {"error": "cancellazione dal provider fallita: %s" % str(e)[:200]}
+        tx_set(tid, status="eliminato", purged_ts=now)
+    else:
+        return 404, {"error": "azione sconosciuta"}
+    audit(user["name"], "transfer_" + act, tid, ip, True, t["name"])
+    return 200, {"ok": True}
+
+
+def tx_share_report(b, user):
+    try:
+        rid = int(b.get("report_id") or 0)
+    except (TypeError, ValueError):
+        rid = 0
+    r = ai_report(rid or None)
+    if not r:
+        return 404, {"error": "report non trovato"}
+    fleet_report.TZ = LOCAL_TZ
+    body = fleet_report.to_pdf(r)
+    b = dict(b, name=fleet_report.filename(r, "pdf"), size=len(body), ctype="application/pdf")
+    code, res = tx_create(b, user["name"], source="report #%s" % r.get("id"))
+    if code != 200:
+        return code, res
+    with open(tx_path(res["id"]), "wb") as f:
+        f.write(body)
+    tx_set(res["id"], received=len(body))
+    return tx_complete(res["id"], user["name"]) if code == 200 else (code, res)
+
+
+def tx_maintenance():
+    """Scadenze, cancellazione dal provider dopo la scadenza, upload abbandonati, conteggi TransferNow."""
+    now = int(time.time())
+    with db() as c:
+        c.execute("UPDATE transfers SET status='scaduto' WHERE status='attivo' AND expires<?", (now,))
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM transfers WHERE purged_ts IS NULL AND (status IN ('scaduto','revocato') "
+            "OR (status='caricamento' AND upload_started<?) OR (status='attivo' AND provider='transfernow' "
+            "AND COALESCE(last_poll,0)<?))", (now - 2 * 86400, now - 900))]
+    rows = [t for t in rows if t["status"] not in ("scaduto", "revocato") or transfers.purge_at(t) <= now]
+    for t in rows:
+        try:
+            if t["status"] == "caricamento":
+                tx_remote_delete(t)
+                tx_set(t["id"], status="errore", error="upload interrotto e abbandonato", purged_ts=now)
+            elif t["status"] == "attivo":
+                p = TX_PROV[t["provider"]].poll(t)
+                tx_set(t["id"], last_poll=now, provider_downloads=p.get("provider_downloads"))
+            else:
+                tx_remote_delete(t)
+                tx_set(t["id"], status="eliminato", purged_ts=now)
+                audit("sistema", "transfer_purge", t["id"], "", True, t["name"])
+        except Exception as e:
+            tx_set(t["id"], last_poll=now, error=str(e)[:300])
+
+
+def tx_loop():
+    while True:
+        try:
+            tx_maintenance()
+        except Exception as e:
+            print("transfers error:", str(e)[:200], flush=True)
+        time.sleep(300)
+
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "gpmon"
     sys_version = ""
@@ -2677,12 +3142,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, body, ctype, {
                 "Content-Disposition": 'attachment; filename="%s"' % fleet_report.filename(r, fmt),
                 "Cache-Control": "no-store"})
+        if u.path == "/api/transfers":
+            return self._json(200, tx_state())
+        if u.path == "/api/transfers/stats":
+            return self._json(200, tx_stats())
+        if u.path == "/api/transfers/detail":
+            d = tx_detail((parse_qs(u.query).get("id") or [""])[0])
+            return self._json(200, d) if d else self._json(404, {"error": "trasferimento inesistente"})
         if u.path == "/api/me":
             with _users_lock:
                 pub = user_public(user["name"], USERS.get(user["name"]) or {})
             pub.update(user, version=VERSION, build=BUILD_DATE, author=AUTHOR,
                        session_hours=SESSION_TTL // 3600, idle_min=SESSION_IDLE // 60,
-                       can_operate=user["role"] in ("admin", "operator"))
+                       can_operate=user["role"] in ("admin", "operator"), tx_host=TX_HOST)
             return self._json(200, pub)
         if u.path == "/api/users":
             if user["role"] != "admin":
@@ -2925,6 +3397,35 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/logout":
                 return self._json_cookie(code, obj, cookie_str("", 0))
             return self._json(code, obj)
+
+        if u.path.startswith("/api/transfers/"):
+            act = u.path.rsplit("/", 1)[1]
+            if act == "chunk":
+                q = parse_qs(u.query)
+                try:
+                    off, n = int((q.get("off") or ["-1"])[0]), int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return self._json(400, {"error": "offset non valido"})
+                return self._json(*tx_chunk((q.get("id") or [""])[0], off, n, self.rfile))
+            b = self._read_json()
+            if act in ("init", "share-report", "delete") and not user["elevated"]:
+                return self._json(403, {"error": "conferma con il codice MFA", "elevate": True})
+            if act == "init":
+                code, res = tx_create(b, user["name"])
+                if code == 200:
+                    audit(user["name"], "transfer_create", res["id"], self._ip(), True,
+                          "%s %s %s" % (b.get("provider"), b.get("name"), b.get("size")))
+                return self._json(code, res)
+            if act == "check-recipients":
+                return self._json(200, {"results": [dict(zip(("email", "status", "note"), (e,) + transfers.check_email(e)))
+                                                    for e in transfers.split_recipients(str(b.get("recipients") or ""))]})
+            if act == "complete":
+                return self._json(*tx_complete(str(b.get("id") or ""), user["name"]))
+            if act == "share-report":
+                code, res = tx_share_report(b, user)
+                audit(user["name"], "transfer_share_report", str(b.get("report_id")), self._ip(), code == 200)
+                return self._json(code, res)
+            return self._json(*tx_action(act, b, user, self._ip()))
 
         global HOSTS
         if u.path == "/api/hosts/reboot":
@@ -4135,6 +4636,7 @@ def main():
     threading.Thread(target=metrics_loop, daemon=True).start()
     threading.Thread(target=rem_resume, daemon=True).start()
     threading.Thread(target=ai_loop, daemon=True).start()
+    threading.Thread(target=tx_loop, daemon=True).start()
     srv = ThreadingHTTPServer((BIND_HOST, BIND_PORT), Handler)
     print("gp-monitor in ascolto su http://%s:%d — hosts=%s interval=%ds retention=%dh"
           % (BIND_HOST, BIND_PORT, ",".join(n for n, _ in HOSTS), INTERVAL, RETENTION_H), flush=True)

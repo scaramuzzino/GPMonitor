@@ -36,12 +36,58 @@ services:
       MON_AI_LLM_KEY: "${MON_AI_LLM_KEY:-}"
       MON_AI_LLM_VERIFY_SSL: "${MON_AI_LLM_VERIFY_SSL:-1}"
       MON_FLEET_RETENTION_DAYS: "${MON_FLEET_RETENTION_DAYS:-400}"
+      MON_TX_HOST: "${MON_TX_HOST:-}"
+      MON_TX_PORTAL_URL: "${MON_TX_PORTAL_URL:-}"
+      MON_TX_MINIO_ENDPOINT: "${MON_TX_MINIO_ENDPOINT:-}"
+      MON_TX_MINIO_BUCKET: "${MON_TX_MINIO_BUCKET:-gpmon-transfers}"
+      MON_TX_MINIO_ACCESS_KEY: "${MON_TX_MINIO_ACCESS_KEY:-}"
+      MON_TX_MINIO_SECRET_KEY: "${MON_TX_MINIO_SECRET_KEY:-}"
+      MON_TX_DROPBOX_APP_KEY: "${MON_TX_DROPBOX_APP_KEY:-}"
+      MON_TX_DROPBOX_REFRESH_TOKEN: "${MON_TX_DROPBOX_REFRESH_TOKEN:-}"
+      MON_TX_TRANSFERNOW_API_KEY: "${MON_TX_TRANSFERNOW_API_KEY:-}"
+      MON_TX_TRANSFERNOW_REGION: "${MON_TX_TRANSFERNOW_REGION:-eu-west-1}"
+      MON_SMTP_HOST: "${MON_SMTP_HOST:-}"
+      MON_SMTP_PORT: "${MON_SMTP_PORT:-465}"
+      MON_SMTP_FROM: "${MON_SMTP_FROM:-}"
+      MON_SMTP_USER: "${MON_SMTP_USER:-}"
+      MON_SMTP_PASSWORD: "${MON_SMTP_PASSWORD:-}"
       MON_SSH_KEY: "/app/ssh/monitor_ed25519"
       MON_DATA_DIR: "/app/data"
     volumes:
       - ./ssh:/app/ssh:ro     # chiave privata di monitoraggio (sola lettura)
       - ./data:/app/data      # SQLite + known_hosts (persistente)
     mem_limit: 2g
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}
+
+  # portale pubblico di download (solo link con token: nessuna funzione di amministrazione)
+  gpmon-dl:
+    image: gpmon:latest
+    container_name: gpmon-dl
+    depends_on: [gpmon]
+    network_mode: host
+    restart: unless-stopped
+    command: ["python3", "-u", "/app/portal.py"]
+    read_only: true
+    cap_drop: [ALL]
+    # data/ appartiene all'utente 1000: serve per creare i file WAL di SQLite accanto al DB
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MON_DATA_DIR: "/app/data"
+      MON_DL_BIND: "${MON_DL_BIND:-127.0.0.1:8891}"
+      MON_TX_TICKET_KEY: "${MON_TX_TICKET_KEY:-}"
+      MON_TX_MINIO_ENDPOINT: "${MON_TX_MINIO_ENDPOINT:-}"
+      MON_TX_MINIO_BUCKET: "${MON_TX_MINIO_BUCKET:-gpmon-transfers}"
+      MON_TX_MINIO_ACCESS_KEY: "${MON_TX_MINIO_ACCESS_KEY:-}"
+      MON_TX_MINIO_SECRET_KEY: "${MON_TX_MINIO_SECRET_KEY:-}"
+      MON_TX_DROPBOX_APP_KEY: "${MON_TX_DROPBOX_APP_KEY:-}"
+      MON_TX_DROPBOX_REFRESH_TOKEN: "${MON_TX_DROPBOX_REFRESH_TOKEN:-}"
+      MON_TX_TRANSFERNOW_API_KEY: "${MON_TX_TRANSFERNOW_API_KEY:-}"
+    volumes:
+      - ./data:/app/data
+    mem_limit: 512m
     logging:
       driver: json-file
       options: {max-size: "5m", max-file: "3"}
