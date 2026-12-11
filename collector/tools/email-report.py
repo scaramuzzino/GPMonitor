@@ -18,6 +18,7 @@ Tutto configurabile via variabili d'ambiente (nessun valore hardcoded):
   GPMON_SMTP_PASSWORD       password SMTP        (oppure GPMON_SMTP_PASSWORD_FILE)
   GPMON_SMTP_PASSWORD_FILE  file con la password
   GPMON_SMTP_INSECURE       1 = non verificare il certificato TLS (self-signed)
+  GPMON_CONTAINER           container gp-monitor da cui leggere l'Analisi AI filtrata (default gpmon)
 
 Il destinatario preferito e' quello impostato dalla dashboard (kv.report_email);
 in mancanza usa GPMON_REPORT_EMAIL. Pensato per cron (es. 0 8 * * *).
@@ -168,34 +169,155 @@ def htitle(d):
 
 
 
-def ai_section(c):
-    """Sintesi dell'ultima Analisi AI della flotta (tabella ai_reports), se presente."""
+_AI_REP = None
+
+
+AI_AGENTS = [("stability", "Stabilità"), ("updates", "Aggiornamenti e automatismi"),
+             ("security", "Sicurezza"), ("capacity", "Capacità e resa")]
+AI_SCORES = [("stability", "stabilità"), ("patch", "aggiornamenti"), ("security", "sicurezza"), ("capacity", "capacità")]
+AI_STATO = {"ok": "regolare", "attenzione": "da tenere d'occhio", "critico": "critico"}
+AI_TREND = {"migliora": "in miglioramento", "stabile": "stabile", "peggiora": "in peggioramento"}
+
+
+def ai_load(c):
+    """Ultimo report AI con i filtri correnti del monitor (azioni superflue tolte); se non disponibile, dal DB."""
+    import subprocess
     try:
-        r = c.execute("select ts, status, model, kpi_json, result_json from ai_reports "
-                      "order by ts desc limit 1").fetchone()
+        out = subprocess.run(["docker", "exec", "-w", "/app", _env("GPMON_CONTAINER", "gpmon"), "python3", "-c",
+                              "import app,json;print(json.dumps(app.ai_report()))"],
+                             capture_output=True, text=True, timeout=90).stdout.strip().splitlines()
+        rep = json.loads(out[-1]) if out else None
+        if rep:
+            return rep
+    except Exception:
+        pass
+    try:
+        r = c.execute("select * from ai_reports order by ts desc limit 1").fetchone()
     except sqlite3.OperationalError:
-        return ""
-    if not r or time.time() - r["ts"] > 36 * 3600:
-        return ""
-    res = json.loads(r["result_json"] or "{}"); kp = json.loads(r["kpi_json"] or "{}")
-    co = res.get("coordinator") or {}; f = kp.get("fleet") or {}
-    col = {"ok": GREEN, "attenzione": AMBER, "critico": RED}.get(co.get("stato"), GREY)
-    src = "agenti AI" + (f" ({esc(r['model'])})" if r["model"] else "") if r["status"] == "ai" else "regole"
-    P = [f'<div style="border:1px solid #e3e8ee;border-left:4px solid {col};border-radius:6px;padding:10px 14px;margin:0 0 14px">'
-         f'<div style="font-size:14px;font-weight:bold">Analisi AI flotta &middot; {esc(co.get("titolo") or "")}</div>'
-         f'<div style="font-size:11px;color:{GREY};margin:2px 0 6px">{datetime.fromtimestamp(r["ts"]).strftime("%d/%m %H:%M")} &middot; {src}'
-         f' &middot; salute {f.get("health", "n/d")}/100 &middot; disponibilit&agrave; 30 gg {f.get("availability_30d", "n/d")}%'
-         f' &middot; da aggiornare {f.get("upgradable", 0)} &middot; riavvii pendenti {f.get("reboot_pending", 0)}</div>'
-         f'<div style="font-size:12.5px;line-height:1.5">{esc(co.get("sintesi") or "")}</div>']
+        return None
+    if not r:
+        return None
+    return dict(ts=r["ts"], status=r["status"], model=r["model"],
+                result=json.loads(r["result_json"] or "{}"), kpis=json.loads(r["kpi_json"] or "{}"))
+
+
+def _n(v, d=0, suf=""):
+    if v is None:
+        return "n/d"
+    try:
+        return (f"{float(v):.{d}f}".replace(".", ",")) + suf
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def _pl(n, one, many):
+    n = n or 0
+    return f"{n} {one if n == 1 else many}"
+
+
+def ai_story(rep):
+    """L'analisi AI flotta in forma discorsiva: lista di (titolo, [paragrafi], [punti])."""
+    res = rep.get("result") or {}; kp = rep.get("kpis") or {}
+    co = res.get("coordinator") or {}; ag = res.get("agents") or {}
+    f = kp.get("fleet") or {}; hs = kp.get("hosts") or []; sc = f.get("scores") or {}
+    src = ("agenti AI" + (f" ({rep['model']})" if rep.get("model") else "")) if rep.get("status") == "ai" else "valutazione a regole"
+    when = datetime.fromtimestamp(rep["ts"]).strftime("%d/%m alle %H:%M")
+    S = []
+    trend = AI_TREND.get(co.get("trend"))
+    S.append(("Quadro generale", [
+        f"L'ultima analisi della flotta è del {when} ({src}). Lo stato complessivo è "
+        f"{AI_STATO.get(co.get('stato'), co.get('stato') or 'n/d')}" + (f", con tendenza {trend}" if trend else "") + "."
+        + (f" Titolo del briefing: «{co['titolo']}»." if co.get("titolo") else ""),
+        co.get("sintesi") or ""], []))
+    days = max([h.get("days_observed") or 0 for h in hs] or [0])
+    per = f"negli ultimi {days} giorni osservati" if days and days < 30 else "negli ultimi 30 giorni"
+    raw = f.get("availability_30d_raw")
+    av = f"La disponibilità è stata del {_n(f.get('availability_30d'), 2, '%')} {per}, con {_pl(f.get('outages_30d'), 'interruzione', 'interruzioni')}"
+    if raw is not None and f.get("availability_30d") is not None and abs(raw - f["availability_30d"]) >= 0.005:
+        av += f" (il valore grezzo, che include anche i fermi annotati come manutenzione o risolti, è {_n(raw, 2, '%')})"
+    eff = f.get("efficiency") or {}
+    efft = ", ".join(f"{v} {k}" for k, v in eff.items())
+    dw = f.get("disk_worst") or []
+    auto = (f"gli aggiornamenti automatici funzionano su {f.get('automation_ok')} server su {f.get('automation_known')}"
+            if f.get("automation_known") else "lo stato degli aggiornamenti automatici non è noto")
+    S.append(("Indicatori", [
+        f"La salute della flotta è {_n(f.get('health'))}/100 con {f.get('online', 'n/d')} server online su {f.get('hosts', 'n/d')}. "
+        f"Per area: stabilità {_n(sc.get('stability'))}, aggiornamenti {_n(sc.get('patch'))}, sicurezza {_n(sc.get('security'))}, "
+        f"capacità {_n(sc.get('capacity'))}.",
+        av + f"; nel periodo {_pl(f.get('reboots_30d'), 'riavvio', 'riavvii')}.",
+        f"Da aggiornare: {_pl(f.get('upgradable'), 'pacchetto', 'pacchetti')} e {_pl(f.get('reboot_pending'), 'riavvio', 'riavvii')} in attesa; {auto}.",
+        f"Sicurezza: {f.get('cve_exploit') or 0} CVE con exploit noto, {_pl(f.get('events_high_7d'), 'evento grave', 'eventi gravi')} negli ultimi 7 giorni, "
+        f"indice SAI medio {_n(f.get('sai_avg_7d'), 1)}.",
+        f"Resa: RAM media al {_n(f.get('mem_avg_7d'), 0, '%')}, carico medio per core {_n(f.get('load_per_core_avg_7d'), 2)}"
+        + (f", server {efft}" if efft else "") + f"; il disco più pieno è al {_n(f.get('disk_max_pct'), 0, '%')}"
+        + (f" e quello più vicino al 90% è {dw[1]} (circa {dw[0]} giorni)" if len(dw) == 2 and dw[0] is not None else "") + "."], []))
     acts = co.get("azioni") or []
-    if acts:
-        P.append('<ul style="margin:6px 0 0 18px;padding:0;font-size:12px">')
-        for a in acts[:6]:
-            pc = {"alta": RED, "media": AMBER}.get(a.get("priorita"), GREY)
-            P.append(f'<li>{badge(esc(a.get("priorita", "")).upper(), pc)} <b>{esc(a.get("host", ""))}</b> &mdash; {esc(a.get("azione", ""))}</li>')
-        P.append('</ul>')
-    P.append('</div>')
+    S.append(("Azioni consigliate",
+              [] if acts else ["Nessuna azione necessaria: non ci sono interventi concreti da fare."],
+              [(a.get("priorita") or "", f"{a.get('host', '')}: {a.get('azione', '')}"
+                + (f" (playbook {a['playbook']})" if a.get("playbook") else "")) for a in acts[:8]]))
+    rows = []
+    for h in hs:
+        hsc = h.get("scores") or {}; st = h.get("stability") or {}; up = h.get("updates") or {}
+        cap = h.get("capacity") or {}; se = h.get("security") or {}
+        t = (f"salute {_n(h.get('health'))}" + ("" if h.get("online", True) else ", OFFLINE") + " ("
+             + ", ".join(f"{l} {_n(hsc.get(k))}" for k, l in AI_SCORES) + "). ")
+        t += f"Disponibilità a 30 giorni {_n(st.get('availability_30d'), 2, '%')}, {_pl(st.get('reboots_30d'), 'riavvio', 'riavvii')}"
+        if st.get("failed_units"):
+            t += ", unit fallite: " + ", ".join(st["failed_units"][:4])
+        t += f". {_pl(up.get('upgradable'), 'pacchetto', 'pacchetti')} da aggiornare" + (", riavvio richiesto" if up.get("reboot_required") else "")
+        t += (", aggiornamenti automatici ok" if up.get("automation") == "ok" else
+              ", aggiornamenti automatici da verificare" + (f" ({'; '.join(up.get('automation_issues') or [])})" if up.get("automation_issues") else ""))
+        t += f". Disco più pieno {_n(cap.get('disk_max_pct'), 0, '%')}" + (f" su {cap['disk_max_mount']}" if cap.get("disk_max_mount") else "")
+        if cap.get("disk_days_to_90") is not None:
+            t += f" (90% tra circa {cap['disk_days_to_90']} giorni)"
+        t += f", RAM media {_n(cap.get('mem_avg_7d'), 0, '%')}" + (f", {cap['efficiency']}" if cap.get("efficiency") else "")
+        t += f". SAI medio {_n(se.get('sai_avg_7d'), 1)}, {se.get('cve_exploit') or 0} CVE con exploit."
+        rows.append(("", f"{h.get('host')}: {t}"))
+    S.append(("Postura per server", [], rows))
+    for k, lab in AI_AGENTS:
+        a = ag.get(k)
+        if not isinstance(a, dict):
+            continue
+        pts = [("", e) for e in (a.get("evidenze") or [])[:5]]
+        pts += [(x.get("priorita") or "", f"proposta: {x.get('host', '')}: {x.get('azione', '')}") for x in (a.get("azioni") or [])[:4]]
+        S.append((f"Agente {lab} · {AI_STATO.get(a.get('stato'), a.get('stato') or 'n/d')}", [a.get("sintesi") or ""], pts))
+    return S
+
+
+def ai_section(c, rep=None):
+    """Analisi AI flotta completa (KPI, briefing, azioni, postura per server, parere degli agenti), in forma discorsiva."""
+    global _AI_REP
+    rep = rep if rep is not None else ai_load(c)
+    _AI_REP = rep
+    if not rep or time.time() - rep["ts"] > 36 * 3600:
+        return ""
+    co = (rep.get("result") or {}).get("coordinator") or {}
+    col = {"ok": GREEN, "attenzione": AMBER, "critico": RED}.get(co.get("stato"), GREY)
+    P = [f'<div style="border:1px solid #e3e8ee;border-left:4px solid {col};border-radius:6px;padding:10px 14px;margin:0 0 14px">'
+         f'<div style="font-size:15px;font-weight:bold;margin-bottom:4px">Analisi AI flotta</div>']
+    for title, paras, pts in ai_story(rep):
+        P.append(f'<div style="font-size:13px;font-weight:bold;margin:10px 0 3px;color:{INK}">{esc(title)}</div>')
+        P += [f'<p style="font-size:12.5px;line-height:1.55;margin:0 0 5px">{esc(p)}</p>' for p in paras if p]
+        if pts:
+            P.append('<ul style="margin:2px 0 4px 18px;padding:0;font-size:12px;line-height:1.5">')
+            for pr, t in pts:
+                pc = {"alta": RED, "media": AMBER}.get(pr, GREY)
+                P.append(f'<li>{(badge(esc(pr).upper(), pc) + " ") if pr else ""}{esc(t)}</li>')
+            P.append('</ul>')
+    P.append(f'<div style="font-size:11px;color:{GREY};margin-top:6px">Dettagli e grafici in dashboard &rarr; Analisi AI flotta.</div></div>')
     return "".join(P)
+
+
+def ai_text(rep):
+    if not rep or time.time() - rep["ts"] > 36 * 3600:
+        return []
+    L = ["\nANALISI AI FLOTTA"]
+    for title, paras, pts in ai_story(rep):
+        L.append("\n" + title.upper())
+        L += [p for p in paras if p]
+        L += [f"  - {('[' + pr.upper() + '] ') if pr else ''}{t}" for pr, t in pts]
+    return L
 
 
 NIGHT_LABEL = {"eseguita": "eseguite", "nessun_effetto": "senza effetto", "fallita": "fallite", "saltata": "saltate",
@@ -394,6 +516,7 @@ def text_fallback(data):
             L.append(f"  disco {m['disk_pct']:.0f}% · docker {m['cont_running']}/{m['cont_total']}")
         if cs:
             L.append(f"  CVE {cs['tot']} (crit {cs['crit']}, exploit {cs['expl']}) · OS {cs['os']}")
+    L += ai_text(_AI_REP)
     L.append("\n(versione HTML per il dettaglio; password non incluse)")
     return "\n".join(L)
 
