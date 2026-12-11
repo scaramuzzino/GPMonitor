@@ -174,11 +174,17 @@ class TestAgents(unittest.TestCase):
             seen.append(json.loads(msgs[1]["content"]))
             if "COORDINATORE" in msgs[0]["content"]:
                 return json.dumps({"titolo": "T", "stato": "attenzione", "sintesi": "S", "trend": "stabile",
-                                   "azioni": [{"priorita": "alta", "host": "b", "azione": "riavvia", "agente": "updates"}]})
+                                   "azioni": [{"priorita": "alta", "host": "b", "azione": "riavvia", "agente": "updates"},
+                                              {"priorita": "alta", "host": "*", "azione": "verifica", "agente": "security"}]})
+            if "aggiornamenti" in msgs[0]["content"].split("Sei l'agente")[1][:80].lower():
+                return json.dumps({"stato": "attenzione", "sintesi": "s", "evidenze": ["e"],
+                                   "azioni": [{"priorita": "media", "host": "b", "azione": "riavvia"}]})
             return json.dumps({"stato": "ok", "sintesi": "ok", "evidenze": ["e"], "azioni": []})
         res = fa.run_agents(self.kpis(), chat=fake)
         self.assertTrue(res["ai_ok"])
-        self.assertEqual(res["coordinator"]["azioni"][0]["agente"], "updates")
+        co = res["coordinator"]
+        self.assertEqual([(a["agente"], a["priorita"]) for a in co["azioni"]], [("updates", "media")])
+        self.assertEqual(co["scartate"][0]["motivo"], "non proposta dall'agente")
         self.assertEqual(len(seen), 5)
         # ogni specialista riceve solo la propria sezione di KPI
         self.assertIn("updates", seen[1]["server"][0])

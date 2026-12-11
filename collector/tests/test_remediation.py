@@ -135,6 +135,13 @@ class ValidatorTest(unittest.TestCase):
         k, _ = self.v([{"host": "G5", "azione": "Verificare cause downtime"}], {"G5": {"downtime"}})
         self.assertEqual(len(k), 1)
 
+    def test_already_collected_data_dropped(self):
+        k, d = self.v([{"host": "*", "azione": "Esegui apt list --upgradable per verificare i pacchetti disponibili"},
+                       {"host": "G2", "azione": "Controllare con 'systemctl --failed' e 'df -h'"},
+                       {"host": "G2", "azione": "Controllare con 'systemctl --failed' e 'journalctl -u foo.service'"}])
+        self.assertEqual([x["azione"][:40] for x in k], ["Controllare con 'systemctl --failed' e '"])
+        self.assertEqual({x["motivo"] for x in d}, {"dato già raccolto dal monitor"})
+
     def test_unplanned_playbook_cleared(self):
         k, _ = R.validate_actions([{"host": "G2", "azione": "patch", "playbook": "reboot"}], ["G2"], {}, set())
         self.assertIsNone(k[0]["playbook"])

@@ -31,8 +31,11 @@ _PRIOS = ("alta", "media", "bassa")
 BASE_RULES = (
     "Sei un agente SRE che analizza ogni giorno una flotta di server Linux. "
     "Usa SOLO i dati JSON forniti: non inventare numeri, host, eventi, nomi di unit o container. Cita i server per nome. "
-    "Non scrivere comandi shell: al massimo comandi di sola lettura standard (systemctl status <unit>, journalctl -u <unit>, "
-    "apt list --upgradable) con nomi presi dai dati. Se un intervento e' coperto da un playbook del 'catalogo_playbook', "
+    "Non scrivere comandi shell: al massimo comandi di sola lettura standard (systemctl status <unit>, journalctl -u <unit>) "
+    "con nomi presi dai dati. Non proporre di verificare o elencare dati gia' presenti nel JSON (pacchetti aggiornabili, "
+    "unit fallite, uso disco): li raccoglie gia' il monitor. Gli aggiornamenti non di sicurezza con automazione ok "
+    "non sono un'azione. Se non c'e' un intervento concreto da fare, rispondi con \"azioni\":[]. "
+    "Priorita' 'alta' solo per problemi in corso con impatto (server offline, disco quasi pieno, attacco, servizio fermo). Se un intervento e' coperto da un playbook del 'catalogo_playbook', "
     "indica il suo id nel campo playbook: lo esegue il sistema con i propri controlli di sicurezza. "
     "Le 'annotazioni' di un server sono eventi noti (manutenzione pianificata o problema gia' risolto): "
     "non proporre azioni su di essi e non trattarli come problemi aperti. "
@@ -251,6 +254,25 @@ def _validate(res, kpis, ctx):
     return res
 
 
+def _bound_to_agents(coord, agents):
+    """Il coordinatore non inventa azioni e non ne alza la priorità: ogni azione attribuita a un agente
+    deve avere un corrispettivo fra le azioni (validate) di quell'agente."""
+    kept = []
+    for a in coord.get("azioni") or []:
+        own = (agents.get(a.get("agente")) or {}).get("azioni") if a.get("agente") else None
+        if own is None:
+            kept.append(a)
+        elif not own:
+            coord.setdefault("scartate", []).append(dict(a, motivo="non proposta dall'agente"))
+        else:
+            best = min(_PRIOS.index(x["priorita"]) for x in own if x.get("priorita") in _PRIOS) if any(
+                x.get("priorita") in _PRIOS for x in own) else 2
+            if a.get("priorita") in _PRIOS and _PRIOS.index(a["priorita"]) < best:
+                a = dict(a, priorita=_PRIOS[best])
+            kept.append(a)
+    coord["azioni"] = kept
+
+
 def run_agents(kpis, chat=None, log=None, ctx=None):
     """Esegue i 4 agenti + coordinatore. Ritorna {agents, coordinator, ai_ok, errors}.
     ctx (opzionale): ann_agents, catalog, validate(azioni)->(tenute, scartate)."""
@@ -282,7 +304,8 @@ def run_agents(kpis, chat=None, log=None, ctx=None):
                                                for k, v in agents.items()}}
             msgs = [{"role": "system", "content": BASE_RULES + " Sei il COORDINATORE: unisci le analisi degli agenti "
                      "(id: %s) in un briefing per il responsabile della flotta, con le azioni più importanti in ordine di "
-                     "priorità (massimo 6, senza duplicati). Schema di risposta: %s" % (", ".join(AGENT_IDS), COORD_SCHEMA)},
+                     "priorità (massimo 6, senza duplicati). Riporta solo azioni proposte dagli agenti, senza alzarne la priorità; "
+                     "se gli agenti non ne propongono, \"azioni\":[]. Schema di risposta: %s" % (", ".join(AGENT_IDS), COORD_SCHEMA)},
                     {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
             coord = normalize_coordinator(parse_json_reply(chat(msgs)))
         except Exception as e:
@@ -290,5 +313,6 @@ def run_agents(kpis, chat=None, log=None, ctx=None):
     if coord is None:
         coord = rule_coordinator(kpis, agents)
     coord = _validate(coord, kpis, ctx)
+    _bound_to_agents(coord, agents)
     return {"agents": agents, "coordinator": coord,
             "ai_ok": bool(chat) and not errors, "errors": errors}

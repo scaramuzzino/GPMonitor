@@ -4840,7 +4840,7 @@ function renderRem(){
 }
 const AI_TABS=[["sintesi","Sintesi"],["agenti","Agenti"],["server","Server"],["trend","Trend"],["log","Log"],["storico","Storico"],["notturna","Notturna"]];
 const AI_SCORE_COLS=[["stability","Stabilità"],["patch","Aggiornamenti"],["security","Sicurezza"],["capacity","Capacità"]];
-function aiActs(list){ return (list||[]).map(a=>`<div class="aiact"><span class="prio ${escapeHtml(a.priorita)}">${escapeHtml(a.priorita)}</span><span class="h">${escapeHtml(a.host)}</span><span>${escapeHtml(a.azione)}</span>${a.playbook?`<span class="prio bassa clk" data-aitab="notturna" title="playbook del catalogo">▶ ${escapeHtml(a.playbook)}</span>`:""}</div>`).join("")||'<span class="aimut">nessuna azione</span>'; }
+function aiActs(list){ return (list||[]).map(a=>`<div class="aiact"><span class="prio ${escapeHtml(a.priorita)}">${escapeHtml(a.priorita)}</span><span class="h">${escapeHtml(a.host)}</span><span>${escapeHtml(a.azione)}</span>${a.playbook?`<span class="prio bassa clk" data-aitab="notturna" title="playbook del catalogo">▶ ${escapeHtml(a.playbook)}</span>`:""}</div>`).join("")||'<span class="aimut">nessuna azione necessaria</span>'; }
 function aiCell(v){ const c=aiRag(v); return `<td class="hm ${c}" title="${v==null?'n/d':v}">${v==null?'—':Math.round(v)}</td>`; }
 // grafico a linee con assi; log=true -> scala logaritmica (log10(v+1)) per vedere picchi e code insieme
 function aiChart(title, days, vals, o){

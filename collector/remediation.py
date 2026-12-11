@@ -374,6 +374,12 @@ def _commands(text):
     return segs
 
 
+# letture che il monitor fa già a ogni giro: proporle come "azione" non aggiunge informazione
+_KNOWN_DATA_CMDS = [re.compile(p + r"\s*$") for p in (
+    r"(?:sudo\s+)?apt list --upgradable", r"(?:sudo\s+)?systemctl --failed", r"(?:sudo\s+)?df -h( [\w/.-]+)?")]
+_KNOWN_DATA_RE = re.compile(r"\b(apt list --upgradable|systemctl --failed|df -h)\b")
+
+
 def validate_actions(actions, hosts, ann_by_host, playbooks=None, residual=None):
     """Filtra le azioni proposte dagli agenti. Ritorna (tenute, scartate[{...,'motivo'}]).
     playbooks: set di (host, playbook) effettivamente pianificati dal codice.
@@ -387,10 +393,13 @@ def validate_actions(actions, hosts, ann_by_host, playbooks=None, residual=None)
         why = None
         if h != "*" and h not in hosts:
             why = "server inesistente"
+        cmds = _commands(txt) or [m.group(1) for m in _KNOWN_DATA_RE.finditer(txt)]
         if not why:
-            bad = [c for c in _commands(txt) if not any(p.match(c) for p in _SAFE_CMDS)]
+            bad = [c for c in cmds if not any(p.match(c) for p in _SAFE_CMDS)]
             if bad:
                 why = "comando non verificato: " + bad[0][:80]
+        if not why and not a.get("playbook") and cmds and all(any(p.match(c) for p in _KNOWN_DATA_CMDS) for c in cmds):
+            why = "dato già raccolto dal monitor"
         if not why and h != "*":
             for m in ann_by_host.get(h) or []:
                 sc = m.get("scope")
