@@ -2201,9 +2201,11 @@ def smtp_send(to, subject, text, html_body=None):
     import smtplib
     import ssl
     from email.message import EmailMessage
-    from email.utils import formataddr
+    from email.utils import formataddr, formatdate, make_msgid
     m = EmailMessage()
     m["From"], m["To"], m["Subject"] = formataddr(("GPMonitor Trasferimenti", SMTP["from"])), to, subject
+    m["Date"] = formatdate(localtime=True)
+    m["Message-ID"] = make_msgid(domain=SMTP["from"].rpartition("@")[2] or None)
     m.set_content(text)
     if html_body:
         m.add_alternative(html_body, subtype="html")

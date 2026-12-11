@@ -27,6 +27,7 @@ Autore: Stefano Scaramuzzino
 import sqlite3, json, ssl, smtplib, time, os, html
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 
 
 def _env(k, d=None):
@@ -402,6 +403,7 @@ def send(subject, html_body, text_body):
     if not to:
         raise SystemExit("Nessun destinatario: impostalo in dashboard (Config) o via GPMON_REPORT_EMAIL")
     msg = EmailMessage(); msg["From"] = SMTP_FROM; msg["To"] = to; msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True); msg["Message-ID"] = make_msgid(domain=SMTP_FROM.rpartition("@")[2] or None)
     msg.set_content(text_body); msg.add_alternative(html_body, subtype="html")
     ctx = ssl.create_default_context()
     if SMTP_INSECURE:
