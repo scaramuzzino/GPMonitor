@@ -52,7 +52,9 @@ barra KPI di sicurezza, tabella SAI per server con drill-down e feed Security Ch
   per la SBOM/NIS2 — entrambe raggiungono internet solo quando quelle funzioni vengono usate.
 - **Dashboard web** (SVG vanilla): card per host (RAM/disco, **throughput di rete realtime** RX/TX
   con colori distinti e **indicatore di trend**), Security Activity Dashboard con SAI e timeline,
-  Sankey dei flussi di rete, dashboard Docker per server in stile Grafana, KPI di sicurezza RAG,
+  Sankey dei flussi di rete (vista a tutta pagina alternata alla dashboard con l'icona 🌐 in alto a destra:
+  zoom con rotella/pizzico, trascinamento, clic su un nastro o un nodo per evidenziarne il percorso
+  completo IP → porta → container → server con il dettaglio delle connessioni), dashboard Docker per server in stile Grafana, KPI di sicurezza RAG,
   drawer di scansione nmap con CVE e remediation.
 - **Guida integrata**: drawer **❓ Guida** in-app con diagrammi SVG che spiega cos'è la SAI, come si
   calcola, la baseline, gli stati, quali controlli/test vengono fatti e la legenda delle card.

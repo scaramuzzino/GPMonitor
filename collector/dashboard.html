@@ -413,6 +413,46 @@
   .flowdash .snk .nlab{font-size:13px} .flowdash .snk .nsub{font-size:11px}
   .flowdash .snk .plab{font-size:12.5px} .flowdash .snk .col-cap{font-size:12px}
   .tbtn.flowopen{color:var(--accent)}
+  /* vista Flussi a tutta pagina (alternata alla dashboard) */
+  .flowview{display:none}
+  body.fv{height:calc(100vh / var(--uiz,1));display:flex;flex-direction:column;overflow:hidden}
+  body.fv .content{display:none}
+  body.fv .flowview{display:flex;flex:1;min-height:0}
+  .flowdash{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+  .flowdash .mhead{padding:10px 22px;margin:0;border-bottom:1px solid var(--line);gap:10px;flex-shrink:0}
+  .flowdash .backdash{margin-left:auto;cursor:pointer;color:var(--accent);font-size:13px;white-space:nowrap;padding:4px 12px;border:1px solid var(--line);border-radius:16px}
+  .flowdash .backdash:hover{border-color:var(--accent);background:#0d2137}
+  .gear.globe{padding:4px 8px;display:inline-flex;align-items:center}
+  .gear.globe.on{color:var(--accent);border-color:var(--accent);background:#0d2137}
+  .fzoom{display:flex;align-items:center;gap:3px;margin-left:12px;padding:2px 4px;border:1px solid var(--line);border-radius:16px;background:#0d1117}
+  .fzoom button{background:none;border:0;color:var(--fg);cursor:pointer;font-size:12.5px;padding:2px 7px;border-radius:10px}
+  .fzoom button:hover{background:#21262d}
+  .fzoom span{min-width:42px;text-align:center;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+  .flowpage .snk,.flowdash .snk{overflow:visible}
+  .snkvp{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:#0b0f14;cursor:grab;touch-action:none;user-select:none}
+  .snkvp.drag{cursor:grabbing}
+  .snkzoom{transform-origin:0 0;will-change:transform}
+  .snk .rb,.snk .fl,.snk [data-nd]{cursor:pointer}
+  .snk .chev{pointer-events:none}
+  .snk .rb:hover{fill-opacity:.5}
+  .snk svg.hassel .rb:not(.on){fill-opacity:.05}
+  .snk svg.hassel .fl:not(.on),.snk svg.hassel .chev:not(.on){opacity:.06}
+  .snk svg.hassel [data-nd]:not(.on){opacity:.22}
+  .snk svg.hassel .rb.on{fill-opacity:.55}
+  .snk svg.hassel .fl.on{opacity:1}
+  .snk svg.hassel [data-nd].on{stroke:#fff;stroke-width:1.5}
+  .snkhint{position:absolute;left:10px;bottom:8px;font-size:11px;color:var(--mut);pointer-events:none;background:#0b0f14cc;padding:2px 8px;border-radius:8px}
+  .flowinfo{position:absolute;top:10px;right:10px;width:min(560px,46%);max-height:calc(100% - 20px);overflow:auto;background:#0d1117f2;border:1px solid var(--accent);
+    border-radius:10px;padding:12px 14px;box-shadow:0 10px 30px #000a;font-size:12.5px;cursor:default;user-select:text}
+  .flowinfo[hidden]{display:none}
+  .flowinfo h4{margin:0 22px 4px 0;font-size:14px;color:var(--accent)}
+  .flowinfo .fx{position:absolute;top:8px;right:10px;cursor:pointer;color:var(--mut)} .flowinfo .fx:hover{color:var(--fg)}
+  .flowinfo .fis{color:var(--mut);margin-bottom:8px}
+  .flowinfo .fir{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 0;border-top:1px solid #161b22}
+  .flowinfo .fir i{font-style:normal;color:var(--mut)}
+  .flowinfo .fir .fn{margin-left:auto;color:var(--ok);font-weight:700;white-space:nowrap}
+  .flowinfo .ft{font-size:10.5px;padding:0 6px;border-radius:8px;border:1px solid}
+  .flowinfo .fd{font-size:10.5px;font-weight:700;padding:0 6px;border-radius:8px;color:#0d1117}
   .snk-empty{color:var(--mut);font-size:12.5px;padding:14px 2px}
 
   /* ---- docker: overview stile Grafana (stat + gauge) ---- */
@@ -1189,6 +1229,7 @@
   <button class="gear" id="usersBtn" style="display:none">👥 Utenti</button>
   <button class="gear" id="gear">⚙ Config</button>
   <button class="gear" id="logout">Esci</button>
+  <button class="gear globe" id="viewSw" title="Passa alla vista Flussi di rete"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9.2"/><ellipse cx="12" cy="12" rx="4.2" ry="9.2"/><path d="M3.2 9h17.6M3.2 15h17.6"/></svg></button>
 </header>
 
 <div class="content">
@@ -1258,16 +1299,20 @@
 
 </div>
 
-<!-- modale Flussi di rete (grande, centrale, animato) -->
-<div class="ovl" id="flowOvl">
-  <div class="modal dockdash flowdash">
+<!-- vista Flussi di rete (a tutta pagina, si alterna alla dashboard con l'icona mondo) -->
+<div class="flowview" id="flowOvl">
+  <div class="flowdash">
     <div class="mhead"><b>🔀 Flussi di rete</b><span class="dsub">chi comunica con chi e su quali porte · live, velocità del flusso ∝ connessioni</span>
       <div class="flowbar" style="margin-left:18px">
         <span class="flowhint">server (multi):</span>
         <div class="flowtabs" id="flowHosts"></div>
         <div class="toggles" id="flowDir"></div>
       </div>
-      <span class="x" id="flowX">✕</span></div>
+      <div class="fzoom" id="flowZoom" title="zoom: rotella o pizzico sul grafico · trascina per spostare">
+        <button type="button" data-fz="out" title="riduci">−</button><span id="flowZv">100%</span><button type="button" data-fz="in" title="ingrandisci">+</button>
+        <button type="button" data-fz="fit" title="adatta alla finestra">⤢ adatta</button><button type="button" data-fz="one" title="dimensione reale">1:1</button>
+      </div>
+      <span class="backdash" id="flowX" title="torna alla dashboard (Esc)">← Dashboard</span></div>
     <div class="flowbody"><div class="snk" id="flowSnk"></div></div>
   </div>
 </div>
@@ -1867,6 +1912,7 @@ function drawSankey(box, entries, dirs){
     items.forEach((it,i)=>{ it.idx=i; it.x=x; it.y0=y; it.h=Math.max(1.5,it.val*scale); it.inOff=y; it.outOff=y; y+=it.h+G; });
     const m={}; items.forEach(it=>m[it.key]=it); return m;
   }
+  const tagCol=(c)=>{ Object.values(N[c]||{}).forEach(n=>n.col0=c); };
   const allPorts=[...new Set([...(hasIn?din.ports:[]), ...(hasOut?dout.ports:[])])];
   const portColor={}; allPorts.forEach((p,i)=>portColor[p]=PORT_PAL[i%PORT_PAL.length]);
   const svcNode=(d,k)=>{ const m=d.svcMeta[k], proj=m.svc==="host"?"":svcProj(entries,m.host,m.svc);
@@ -1885,19 +1931,22 @@ function drawSankey(box, entries, dirs){
     N.portout=layout(dout.ports.map(p=>({key:String(p),val:dout.portVal[p],label:portLabel(p),col:portColor[p]})), X.portout);
     N.ipout=layout(dout.ips.map(ip=>({key:ip,val:dout.ipVal[ip],label:ip,sub:dout.ipVal[ip]+" conn"})), X.ipout);
   }
+  Object.keys(N).forEach(tagCol);
 
   let ribbons="", flows="", chev="";
-  function ribbon(a,b,v,color,lab,dir){
+  const RBS=[];
+  function ribbon(a,b,v,color,lab,dir,crit){
+    const ri=RBS.length; RBS.push(crit);
     const L=a.x<b.x?a:b, R=a.x<b.x?b:a;
     const sx=L.x+nodeW, dx=R.x, mx=(sx+dx)/2;
     const sy0=L.outOff, sy1=L.outOff+v*scale; L.outOff=sy1;
     const dy0=R.inOff,  dy1=R.inOff +v*scale; R.inOff=dy1;
-    ribbons+=`<path d="M${sx.toFixed(1)},${sy0.toFixed(1)} C${mx.toFixed(1)},${sy0.toFixed(1)} ${mx.toFixed(1)},${dy0.toFixed(1)} ${dx.toFixed(1)},${dy0.toFixed(1)} L${dx.toFixed(1)},${dy1.toFixed(1)} C${mx.toFixed(1)},${dy1.toFixed(1)} ${mx.toFixed(1)},${sy1.toFixed(1)} ${sx.toFixed(1)},${sy1.toFixed(1)} Z" fill="${color}" fill-opacity=".28"><title>${escapeHtml(lab)} · ${v} conn</title></path>`;
+    ribbons+=`<path d="M${sx.toFixed(1)},${sy0.toFixed(1)} C${mx.toFixed(1)},${sy0.toFixed(1)} ${mx.toFixed(1)},${dy0.toFixed(1)} ${dx.toFixed(1)},${dy0.toFixed(1)} L${dx.toFixed(1)},${dy1.toFixed(1)} C${mx.toFixed(1)},${dy1.toFixed(1)} ${mx.toFixed(1)},${sy1.toFixed(1)} ${sx.toFixed(1)},${sy1.toFixed(1)} Z" fill="${color}" fill-opacity=".28" class="rb" data-r="${ri}"><title>${escapeHtml(lab)} · ${v} conn</title></path>`;
     const cy0=(sy0+sy1)/2, cy1=(dy0+dy1)/2, th=v*scale, sw=dir==="in"?Math.max(3,Math.min(th*0.5,8)):Math.max(1.6,Math.min(th*0.4,6)), dur=Math.max(0.6,4.5/Math.sqrt(v)).toFixed(2);
-    flows+=`<path class="fl f${dir}" d="M${sx.toFixed(1)},${cy0.toFixed(1)} C${mx.toFixed(1)},${cy0.toFixed(1)} ${mx.toFixed(1)},${cy1.toFixed(1)} ${dx.toFixed(1)},${cy1.toFixed(1)}" stroke="${color}" stroke-width="${sw.toFixed(1)}" style="animation-duration:${dur}s"/>`;
+    flows+=`<path class="fl f${dir}" data-r="${ri}" d="M${sx.toFixed(1)},${cy0.toFixed(1)} C${mx.toFixed(1)},${cy0.toFixed(1)} ${mx.toFixed(1)},${cy1.toFixed(1)} ${dx.toFixed(1)},${cy1.toFixed(1)}" stroke="${color}" stroke-width="${sw.toFixed(1)}" style="animation-duration:${dur}s"/>`;
     // freccia del verso a metà nastro (tangente della curva in t=0.5)
     const ang=Math.atan2(1.5*(cy1-cy0), 0.75*(dx-sx))*180/Math.PI, s=Math.max(4,Math.min(th*0.45,9));
-    chev+=`<path class="chev" d="M${-s},${-s} L${s*0.6},0 L${-s},${s}" transform="translate(${mx.toFixed(1)},${((cy0+cy1)/2).toFixed(1)}) rotate(${ang.toFixed(1)})" stroke="${color}"/>`;
+    chev+=`<path class="chev" data-r="${ri}" d="M${-s},${-s} L${s*0.6},0 L${-s},${s}" transform="translate(${mx.toFixed(1)},${((cy0+cy1)/2).toFixed(1)}) rotate(${ang.toFixed(1)})" stroke="${color}"/>`;
   }
   // collega due colonne aggregando per (chiave A, chiave B, porta) così il nastro conserva il colore della porta
   function link(list, colA, colB, ka, kb, dir){
@@ -1906,7 +1955,8 @@ function drawSankey(box, entries, dirs){
       .filter(r=>N[colA][r.a]&&N[colB][r.b])
       .sort((x,y)=>(N[colA][x.a].idx-N[colA][y.a].idx)||(N[colB][x.b].idx-N[colB][y.b].idx))
       .forEach(r=>{ const A=N[colA][r.a], B=N[colB][r.b];
-        ribbon(A, B, r.n, portColor[r.port], A.label+" → "+B.label+" ("+portLabel(r.port)+")", dir); });
+        ribbon(A, B, r.n, portColor[r.port], A.label+" → "+B.label+" ("+portLabel(r.port)+")", dir,
+               {t:"r", dir, ka, kb, a:r.a, b:r.b, port:r.port, lab:A.label+" → "+B.label+" ("+portLabel(r.port)+")"}); });
   }
   if(hasIn){
     const L=din.shown.map(f=>({...f, port:f.port, p:String(f.port)}));
@@ -1917,7 +1967,7 @@ function drawSankey(box, entries, dirs){
     link(L,"srv","svcout","host","sk","out"); link(L,"svcout","portout","sk","p","out"); link(L,"portout","ipout","p","ip","out");
   }
 
-  function rect(n,col,title){ return `<rect x="${n.x}" y="${n.y0.toFixed(1)}" width="${nodeW}" height="${n.h.toFixed(1)}" rx="2" fill="${col}">${title?`<title>${escapeHtml(title)}</title>`:""}</rect>`; }
+  function rect(n,col,title){ return `<rect data-nd="${escapeHtml(n.col0+"|"+n.key)}" x="${n.x}" y="${n.y0.toFixed(1)}" width="${nodeW}" height="${n.h.toFixed(1)}" rx="2" fill="${col}">${title?`<title>${escapeHtml(title)}</title>`:""}</rect>`; }
   const txt=(x,y,anc,cls,s,extra="")=>`<text x="${(+x).toFixed(1)}" y="${(+y).toFixed(1)}" text-anchor="${anc}" class="${cls}" ${extra}>${escapeHtml(s)}</text>`;
   let svg="";
   const cap=(c,t)=>`<text x="${X[c]+nodeW/2}" y="16" text-anchor="middle" class="col-cap">${t}</text>`;
@@ -1952,7 +2002,96 @@ function drawSankey(box, entries, dirs){
   const sum=k=>(hasIn?din[k]:0)+(hasOut?dout[k]:0);
   const moreIp=sum("moreIp"), morePort=sum("morePort"), moreSvc=sum("moreSvc");
   const note=(moreIp>0||morePort>0||moreSvc>0)?`<text x="${(W/2).toFixed(1)}" y="${H-2}" text-anchor="middle" class="nsub">mostrati i più attivi${moreIp>0?" · +"+moreIp+" IP":""}${morePort>0?" · +"+morePort+" porte":""}${moreSvc>0?" · +"+moreSvc+" servizi":""}</text>`:"";
-  box.innerHTML=`<svg viewBox="0 0 ${W} ${H+(note?12:0)}" width="${W}" height="${H+(note?12:0)}">${svg}${note}</svg>`+svcPanel(entries, withInt);
+  const items=[];
+  if(hasIn)  din.shown.forEach(f=>items.push({...f, dir:"in",  p:String(f.port)}));
+  if(hasOut) dout.shown.forEach(f=>items.push({...f, dir:"out", p:String(f.port)}));
+  const SH=H+(note?12:0), panel=svcPanel(entries, withInt);
+  const fbH=fb?fb.clientHeight-32:0, vpH=fb?Math.max(300, fbH-(panel?56:0)):SH;
+  FLOWD={items, rbs:RBS, W, H:SH, entries};
+  box.innerHTML=`<div class="snkvp" style="height:${vpH}px"><div class="snkzoom"><svg viewBox="0 0 ${W} ${SH}" width="${W}" height="${SH}">${svg}${note}</svg></div>`
+    +`<div class="snkhint">rotella/pizzico = zoom · trascina = sposta · clic su un flusso o un nodo = percorso</div><div class="flowinfo" hidden></div></div>`+panel;
+  flowBind(box);
+}
+
+// ---- vista Flussi: zoom/pan e selezione di un flusso (stato conservato tra un refresh e l'altro)
+let FLOWD=null;
+const FLOWV={k:1, x:0, y:0, fit:true, sel:null};
+const FNODE_PROP={ipin:"ip", ipout:"ip", portin:"p", portout:"p", svcin:"sk", svcout:"sk", srv:"host"};
+function flowMatch(c, f){
+  if(!c) return false;
+  if(c.t==="r") return f.dir===c.dir && String(f[c.ka])===c.a && String(f[c.kb])===c.b && f.port===c.port;
+  const dir=c.col==="srv"?null:(/in$/.test(c.col)?"in":"out");
+  return (!dir||f.dir===dir) && String(f[FNODE_PROP[c.col]])===c.key;
+}
+function flowApply(box){
+  const vp=box.querySelector(".snkvp"); if(!vp||!FLOWD) return;
+  if(FLOWV.fit){ const k=Math.min(vp.clientWidth/FLOWD.W, vp.clientHeight/FLOWD.H, 1.6);
+    FLOWV.k=k; FLOWV.x=(vp.clientWidth-FLOWD.W*k)/2; FLOWV.y=Math.max(0,(vp.clientHeight-FLOWD.H*k)/2); }
+  vp.querySelector(".snkzoom").style.transform=`translate(${FLOWV.x}px,${FLOWV.y}px) scale(${FLOWV.k})`;
+  const zv=document.getElementById("flowZv"); if(zv) zv.textContent=Math.round(FLOWV.k*100)+"%";
+  // selezione: tutti i nastri e nodi attraversati dai flussi selezionati
+  const svg=vp.querySelector("svg"), sel=FLOWD.items.filter(f=>flowMatch(FLOWV.sel,f));
+  const ids=new Set(sel.map(f=>f.dir+"|"+f.host+"|"+f.ip+"|"+f.port+"|"+f.svc));
+  const hit=c=>FLOWD.items.some(f=>ids.has(f.dir+"|"+f.host+"|"+f.ip+"|"+f.port+"|"+f.svc) && flowMatch(c,f));
+  svg.classList.toggle("hassel", sel.length>0);
+  svg.querySelectorAll("[data-r]").forEach(el=>el.classList.toggle("on", sel.length>0 && hit(FLOWD.rbs[+el.dataset.r])));
+  svg.querySelectorAll("[data-nd]").forEach(el=>{ const nd=el.dataset.nd, col=nd.slice(0,nd.indexOf("|")), key=nd.slice(nd.indexOf("|")+1);
+    el.classList.toggle("on", sel.length>0 && hit({t:"n", col, key})); });
+  const info=vp.querySelector(".flowinfo");
+  if(!sel.length){ info.hidden=true; if(FLOWV.sel) FLOWV.sel=null; return; }
+  info.hidden=false; info.innerHTML=flowInfoHtml(FLOWV.sel, sel);
+}
+function ipKind(ip){ ip=String(ip||"").replace(/^::ffff:/,"");
+  if(/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return ["tailscale","#58a6ff"];
+  if(snkInternal(ip)||/^127\./.test(ip)) return ["LAN/Docker","#8b949e"];
+  return ["internet","var(--bad)"]; }
+function flowInfoHtml(c, sel){
+  const agg={}; sel.forEach(f=>{ const k=[f.dir,f.ip,f.port,f.svc,f.host].join("|");
+    (agg[k]=agg[k]||{...f, n:0}).n+=f.n; });
+  const rows=Object.values(agg).sort((a,b)=>b.n-a.n), tot=rows.reduce((s,r)=>s+r.n,0);
+  const nIp=new Set(rows.map(r=>r.ip)).size, nSrv=new Set(rows.map(r=>r.host)).size;
+  const svcL=r=>{ const pj=r.svc==="host"?"":svcProj(FLOWD.entries,r.host,r.svc);
+    return `<b style="color:${r.svc==="host"?"#8b949e":hueCol(pj||r.svc)}">${escapeHtml(r.svc==="host"?"processo dell'host":r.svc)}</b>${pj?` <i>(${escapeHtml(pj)})</i>`:""}`; };
+  const ipL=r=>{ const k=ipKind(r.ip); return `<b>${escapeHtml(r.ip)}</b> <span class="ft" style="color:${k[1]};border-color:${k[1]}">${k[0]}</span>`; };
+  const html=rows.slice(0,14).map(r=>{
+    const port=`<b>${escapeHtml(portLabel(r.port))}</b>`, srv=`<b style="color:var(--accent)">${escapeHtml(r.host)}</b>`;
+    const d=r.dir==="in"?`<span class="fd" style="background:#58a6ff">IN</span>`:`<span class="fd" style="background:#3fb950">OUT</span>`;
+    const path=r.dir==="in"?[ipL(r),port,svcL(r),srv]:[srv,svcL(r),port,ipL(r)];
+    return `<div class="fir">${d}${path.join("<i>→</i>")}<span class="fn">${r.n} conn</span></div>`; }).join("");
+  let title;
+  if(c.t==="r") title=c.lab;
+  else { const nm={ipin:"IP di origine",ipout:"IP di destinazione",portin:"porta pubblica",portout:"porta remota",svcin:"servizio",svcout:"servizio",srv:"server"}[c.col];
+    const m=c.col.startsWith("svc")?(FLOWD.items.find(f=>f.sk===c.key)||{}):null;
+    title=nm+" · "+(c.col.startsWith("port")?portLabel(+c.key):m?(m.svc==="host"?"processi dell'host":m.svc)+" su "+m.host:c.key); }
+  const dirs=[...new Set(rows.map(r=>r.dir))].map(d=>d==="in"?"in ingresso":"in uscita").join(" e ");
+  return `<span class="fx" data-fsel="0" title="chiudi (Esc)">✕</span><h4>${escapeHtml(title)}</h4>`
+    +`<div class="fis">${tot} connessioni ${dirs} · ${nIp} IP · ${nSrv} server${rows.length>14?" · mostrati i 14 percorsi più attivi su "+rows.length:""}</div>${html}`;
+}
+function flowZoomAt(f, px, py){
+  const k=Math.max(0.15, Math.min(6, FLOWV.k*f));
+  FLOWV.x=px-(px-FLOWV.x)*(k/FLOWV.k); FLOWV.y=py-(py-FLOWV.y)*(k/FLOWV.k); FLOWV.k=k; FLOWV.fit=false;
+}
+function flowBind(box){
+  const vp=box.querySelector(".snkvp"); if(!vp) return;
+  const loc=e=>{ const r=vp.getBoundingClientRect(), z=r.width/vp.offsetWidth||1; return [(e.clientX-r.left)/z, (e.clientY-r.top)/z, z]; };
+  vp.addEventListener("wheel", e=>{ if(e.target.closest(".flowinfo")) return; e.preventDefault();
+    const [px,py]=loc(e); flowZoomAt(Math.max(0.8, Math.min(1.25, Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)))), px, py); flowApply(box); }, {passive:false});
+  let st=null;
+  vp.addEventListener("pointerdown", e=>{ if(e.button!==0||e.target.closest(".flowinfo")) return;
+    st={x:e.clientX, y:e.clientY, ox:FLOWV.x, oy:FLOWV.y, moved:false, z:loc(e)[2]}; vp.setPointerCapture(e.pointerId); });
+  vp.addEventListener("pointermove", e=>{ if(!st) return;
+    const dx=(e.clientX-st.x)/st.z, dy=(e.clientY-st.y)/st.z;
+    if(!st.moved && Math.hypot(dx,dy)<4) return;
+    st.moved=true; vp.classList.add("drag"); FLOWV.x=st.ox+dx; FLOWV.y=st.oy+dy; FLOWV.fit=false; flowApply(box); });
+  vp.addEventListener("pointerup", e=>{ if(!st) return; const was=st; st=null; vp.classList.remove("drag");
+    if(was.moved) return;
+    const el=document.elementFromPoint(e.clientX, e.clientY), r=el&&el.closest("[data-r]"), nd=el&&el.closest("[data-nd]");
+    if(r) FLOWV.sel=FLOWD.rbs[+r.dataset.r];
+    else if(nd){ const v=nd.dataset.nd, i=v.indexOf("|"); FLOWV.sel={t:"n", col:v.slice(0,i), key:v.slice(i+1)}; }
+    else FLOWV.sel=null;
+    flowApply(box); });
+  vp.addEventListener("click", e=>{ if(e.target.closest("[data-fsel]")){ FLOWV.sel=null; flowApply(box); } });
+  flowApply(box);
 }
 
 // catalogo dei servizi pubblicati dai container (anche senza traffico in questo momento)
@@ -3584,11 +3723,11 @@ document.addEventListener("click", e=>{
   else if(t.dataset.flowhost){ const k=t.dataset.flowhost;   // multiselezione: toggle, resta ≥1
     if(flowHosts.includes(k)){ if(flowHosts.length>1) flowHosts=flowHosts.filter(x=>x!==k); }
     else flowHosts=[...flowHosts,k];
-    renderFlow(); }
+    FLOWV.fit=true; FLOWV.sel=null; renderFlow(); }
   else if(t.dataset.flowdir){ const k=t.dataset.flowdir;
     if(flowDirs.includes(k)){ if(k==="int"||flowDirs.filter(x=>x!=="int").length>1) flowDirs=flowDirs.filter(x=>x!==k); }  // resta ≥1 direzione
     else flowDirs=[...flowDirs,k];
-    renderFlow(); }
+    FLOWV.fit=true; FLOWV.sel=null; renderFlow(); }
   else if(t.dataset.scan){ openScan(t.dataset.scan); }
   else if(t.dataset.reboot){ openReboot(t.dataset.reboot); }
   else if(t.dataset.txdash){ openTx(); }
@@ -3670,11 +3809,35 @@ let _dragArm=false, _dragName=null;
     // il Sankey si disegna con clientWidth: da nascosto vale 0 -> ridisegna a tab visibile
   });
 })();
-function openFlow(){ document.getElementById("flowOvl").classList.add("on"); renderFlow(); }
-function closeFlow(){ document.getElementById("flowOvl").classList.remove("on"); }
+function setFlowView(on){
+  document.getElementById("flowOvl").classList.toggle("on", on);
+  document.body.classList.toggle("fv", on);
+  const g=document.getElementById("viewSw"); g.classList.toggle("on", on);
+  g.title=on?"Torna alla dashboard":"Passa alla vista Flussi di rete";
+  try{ localStorage.setItem("gpmon_view", on?"flussi":"dashboard"); }catch(e){}
+  if(on){ FLOWV.fit=true; renderFlow(); }
+}
+function openFlow(){ setFlowView(true); }
+function closeFlow(){ setFlowView(false); }
 document.getElementById("flowX").onclick=closeFlow;
-document.getElementById("flowOvl").onclick=(e)=>{ if(e.target.id==="flowOvl") closeFlow(); };
-document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeFlow(); });
+document.getElementById("viewSw").onclick=()=>setFlowView(!document.body.classList.contains("fv"));
+document.getElementById("flowZoom").addEventListener("click", e=>{
+  const b=e.target.closest("[data-fz]"); if(!b) return;
+  const vp=document.querySelector("#flowSnk .snkvp"); if(!vp) return;
+  const cx=vp.clientWidth/2, cy=vp.clientHeight/2, a=b.dataset.fz;
+  if(a==="fit") FLOWV.fit=true;
+  else if(a==="one") flowZoomAt(1/FLOWV.k, cx, cy);
+  else flowZoomAt(a==="in"?1.25:0.8, cx, cy);
+  flowApply(document.getElementById("flowSnk"));
+});
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape" || !document.body.classList.contains("fv") || document.querySelector(".ovl.on")) return;
+  if(FLOWV.sel){ FLOWV.sel=null; flowApply(document.getElementById("flowSnk")); } else closeFlow();
+});
+let _flowRsz=null;
+window.addEventListener("resize", ()=>{ if(!document.body.classList.contains("fv")) return;
+  clearTimeout(_flowRsz); _flowRsz=setTimeout(renderFlow, 150); });
+try{ if(localStorage.getItem("gpmon_view")==="flussi") setFlowView(true); }catch(e){}
 
 // ------------------------------------------------------------ config server
 const ovl=document.getElementById("ovl");
@@ -4679,6 +4842,7 @@ let uiZoomLevel=80;
 function applyUiZoom(v){
   uiZoomLevel=Math.max(50,Math.min(100, Math.round((+v||80)/5)*5));
   document.documentElement.style.zoom = (uiZoomLevel/100);
+  document.documentElement.style.setProperty("--uiz", uiZoomLevel/100);
   const val=document.getElementById("uiZoomVal"); if(val) val.textContent=uiZoomLevel+"%";
   try{ localStorage.setItem("gpmon_uizoom", uiZoomLevel); }catch(e){}
 }
