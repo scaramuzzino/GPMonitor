@@ -380,6 +380,26 @@ _KNOWN_DATA_CMDS = [re.compile(p + r"\s*$") for p in (
 _KNOWN_DATA_RE = re.compile(r"\b(apt list --upgradable|systemctl --failed|df -h)\b")
 
 
+KNOWN_DATA_REASON = "dato già raccolto dal monitor"
+
+
+def _cmds_in(txt):
+    return _commands(txt) or [m.group(1) for m in _KNOWN_DATA_RE.finditer(txt or "")]
+
+
+def _only_known_data(a, cmds=None):
+    cmds = _cmds_in(a.get("azione")) if cmds is None else cmds
+    return not a.get("playbook") and bool(cmds) and all(any(p.match(c) for p in _KNOWN_DATA_CMDS) for c in cmds)
+
+
+def drop_known_data(actions):
+    """Per i report già salvati: toglie le azioni che chiedono solo dati già raccolti."""
+    kept, dropped = [], []
+    for a in actions or []:
+        (dropped.append(dict(a, motivo=KNOWN_DATA_REASON)) if _only_known_data(a) else kept.append(a))
+    return kept, dropped
+
+
 def validate_actions(actions, hosts, ann_by_host, playbooks=None, residual=None):
     """Filtra le azioni proposte dagli agenti. Ritorna (tenute, scartate[{...,'motivo'}]).
     playbooks: set di (host, playbook) effettivamente pianificati dal codice.
@@ -393,13 +413,13 @@ def validate_actions(actions, hosts, ann_by_host, playbooks=None, residual=None)
         why = None
         if h != "*" and h not in hosts:
             why = "server inesistente"
-        cmds = _commands(txt) or [m.group(1) for m in _KNOWN_DATA_RE.finditer(txt)]
+        cmds = _cmds_in(txt)
         if not why:
             bad = [c for c in cmds if not any(p.match(c) for p in _SAFE_CMDS)]
             if bad:
                 why = "comando non verificato: " + bad[0][:80]
-        if not why and not a.get("playbook") and cmds and all(any(p.match(c) for p in _KNOWN_DATA_CMDS) for c in cmds):
-            why = "dato già raccolto dal monitor"
+        if not why and _only_known_data(a, cmds):
+            why = KNOWN_DATA_REASON
         if not why and h != "*":
             for m in ann_by_host.get(h) or []:
                 sc = m.get("scope")

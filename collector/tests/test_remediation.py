@@ -142,6 +142,13 @@ class ValidatorTest(unittest.TestCase):
         self.assertEqual([x["azione"][:40] for x in k], ["Controllare con 'systemctl --failed' e '"])
         self.assertEqual({x["motivo"] for x in d}, {"dato già raccolto dal monitor"})
 
+    def test_drop_known_data_for_saved_reports(self):
+        k, d = R.drop_known_data([{"host": "*", "azione": "Esegui apt list --upgradable per verificare"},
+                                  {"host": "*", "azione": "Esegui apt list --upgradable", "playbook": "apt-upgrade"},
+                                  {"host": "G2", "azione": "Pianificare un riavvio"}])
+        self.assertEqual([x["azione"][:9] for x in k], ["Esegui ap", "Pianifica"])
+        self.assertEqual(len(d), 1)
+
     def test_unplanned_playbook_cleared(self):
         k, _ = R.validate_actions([{"host": "G2", "azione": "patch", "playbook": "reboot"}], ["G2"], {}, set())
         self.assertIsNone(k[0]["playbook"])

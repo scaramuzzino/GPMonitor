@@ -4705,9 +4705,22 @@ def ai_report(rid=None):
     if not r:
         return None
     out = _report_meta(r)
-    out["result"] = json.loads(r["result_json"] or "{}")
+    out["result"] = _ai_clean(json.loads(r["result_json"] or "{}"))
     out["kpis"] = json.loads(r["kpi_json"] or "{}")
     return out
+
+
+def _ai_clean(res):
+    """Applica anche ai report già salvati i filtri correnti sulle azioni superflue."""
+    agents = res.get("agents") or {}
+    for x in list(agents.values()) + [res.get("coordinator") or {}]:
+        if isinstance(x, dict) and x.get("azioni"):
+            x["azioni"], d = remediation.drop_known_data(x["azioni"])
+            if d:
+                x["scartate"] = (x.get("scartate") or []) + d
+    if res.get("coordinator"):
+        fleet_agents._bound_to_agents(res["coordinator"], agents)
+    return res
 
 
 def ai_reports(limit=60):
